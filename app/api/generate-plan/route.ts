@@ -1,0 +1,134 @@
+import { NextResponse } from 'next/server';
+import { generateText } from 'ai';
+import { groq } from '@ai-sdk/groq';
+import { supabase } from '@/lib/supabase';
+
+export async function POST(req: Request) {
+  try {
+    const { roomId } = await req.json();
+
+    // 1. 방 정보 조회
+    const { data: room } = await supabase
+      .from('rooms')
+      .select('*')
+      .eq('id', roomId)
+      .single();
+
+    if (!room) {
+      return NextResponse.json({ error: '방을 찾을 수 없습니다.' }, { status: 404 });
+    }
+
+    // 2. 채팅 내역 전체 조회
+    const { data: messages } = await supabase
+      .from('messages')
+      .select('*')
+      .eq('room_id', roomId)
+      .order('created_at', { ascending: true });
+
+    // 3. 기존에 생성된 일정이 있는지 확인
+    const { data: existingItinerary } = await supabase
+      .from('itineraries')
+      .select('plan_data')
+      .eq('room_id', roomId)
+      .single();
+
+    const chatHistoryText = (messages || [])
+      .filter((m) => m.sender_name !== 'SYSTEM')
+      .map((m) => `${m.is_ai ? '[AI 플래너]' : m.sender_name}: ${m.content}`)
+      .join('\n');
+
+    // 4. 초고속 Groq AI 호출 (generateText로 순수 JSON 생성)
+    const candidateModels = [
+      'openai/gpt-oss-120b',
+      'meta-llama/llama-4-scout-17b-16e-instruct',
+    ];
+
+    let generatedPlan = null;
+    let lastErr = null;
+
+    for (const modelId of candidateModels) {
+      try {
+        const { text } = await generateText({
+          model: groq(modelId),
+          maxRetries: 0,
+          system: `당신은 여러 명의 상충되는 여행 취향을 완벽하게 조율하는 '센스 있는 전문 여행 플래너'입니다.
+반드시 아래 JSON 형식(마크다운 백틱이나 부가 설명 없이 순수 JSON 객체만)으로 응답하세요.
+
+{
+  "mediation_summary": "참여자들의 상충되는 의견을 어떻게 조율했는지 각자의 닉네임을 언급하며 친절하게 설명하는 한국어 브리핑 멘트",
+  "total_estimated_cost": 240000,
+  "days": [
+    {
+      "day": 1,
+      "places": [
+        {
+          "order": 1,
+          "time": "12:30",
+          "place_name": "실제 존재하는 정확한 상호명 또는 랜드마크 공식 명칭",
+          "search_keyword": "카카오맵에서 검색할 정확한 키워드 (예: 제주 애월 해안도로)",
+          "category": "관광지",
+          "reason": "이 장소를 추천한 이유 및 누구의 취향이 반영되었는지 설명",
+          "estimated_cost": 0
+        }
+      ]
+    }
+  ]
+}
+
+[핵심 규칙]
+1. 갈등 중재: 참여자들의 의견이 다를 경우 이동 거리를 최소화하는 동선을 짜고, 'mediation_summary'에 각 참여자의 닉네임을 언급하며 어떻게 절충했는지 한국어로 친절하게 설명하세요.
+2. 실존 장소: 지도 API 검색이 가능하도록 반드시 한국에 실제 존재하는 정확한 상호명이나 랜드마크 공식 명칭을 'place_name'과 'search_keyword'에 적으세요.
+3. 부분 수정: 기존 일정이 있고 대화 마지막 부분에서 특정 장소나 시간 변경을 요청했다면, 나머지 일정은 유지하고 요청된 부분만 수정하세요.
+4. 대화가 거의 없더라도 여행지(${room.destination})와 일수(${room.days}일)에 맞는 알찬 베스트 코스를 짜주세요.`,
+          prompt: `
+[여행 정보]
+- 여행지: ${room.destination}
+- 기간: ${room.days === 1 ? '당일치기' : `${room.days - 1}박 ${room.days}일`}
+
+[기존 일정]
+${existingItinerary ? JSON.stringify(existingItinerary.plan_data) : '없음 (새로 생성)'}
+
+[참여자 대화 내역]
+${chatHistoryText || '아직 특별한 요구사항 없음'}
+          `,
+        });
+
+        // 응답 텍스트에서 JSON 부분만 안전하게 추출하여 파싱
+        const jsonMatch = text.match(/\{[\s\S]*\}/);
+        if (!jsonMatch) throw new Error('JSON 형식을 찾을 수 없습니다.');
+        generatedPlan = JSON.parse(jsonMatch[0]); // <-- [0] 추가!
+        console.log(`✅ ${modelId}로 일정 생성 성공!`);
+        break;
+      } catch (e) {
+        console.warn(`${modelId} 호출 실패:`, e);
+        lastErr = e;
+      }
+    }
+
+    if (!generatedPlan) {
+      throw lastErr || new Error('AI 일정 생성 실패');
+    }
+
+    // 5. 생성된 일정을 itineraries 테이블에 저장
+    await supabase.from('itineraries').upsert({
+      room_id: roomId,
+      plan_data: generatedPlan,
+      updated_at: new Date().toISOString(),
+    });
+
+    // 6. 채팅방에 AI의 중재 브리핑 메시지 전송
+    await supabase.from('messages').insert([
+      {
+        room_id: roomId,
+        sender_name: 'AI_PLANNER',
+        content: `✨ 일정을 완성했습니다!\n\n${generatedPlan.mediation_summary}`,
+        is_ai: true,
+      },
+    ]);
+
+    return NextResponse.json({ success: true, plan: generatedPlan });
+  } catch (error) {
+    console.error('AI 일정 생성 오류:', error);
+    return NextResponse.json({ error: 'AI 일정 생성 중 오류가 발생했습니다.' }, { status: 500 });
+  }
+}
