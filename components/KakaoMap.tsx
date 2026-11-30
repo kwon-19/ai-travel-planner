@@ -46,7 +46,7 @@ export default function KakaoMap({ places, destination }: KakaoMapProps) {
             return;
           }
 
-          window.kakao.maps.load(() => {
+            window.kakao.maps.load(async () => {
             if (isMounted) setStatusMsg('');
             const kakao = window.kakao;
             const map = new kakao.maps.Map(mapContainerRef.current, {
@@ -59,6 +59,20 @@ export default function KakaoMap({ places, destination }: KakaoMapProps) {
             const ps = new kakao.maps.services.Places();
             const bounds = new kakao.maps.LatLngBounds();
 
+            // 1. 여행지(destination, 예: '수원')의 중심 좌표를 먼저 조회
+            const destCoords: any = await new Promise((resolve) => {
+              if (!destination) return resolve(null);
+              ps.keywordSearch(destination, (data: any[], status: any) => {
+                const first = data?.at(0);
+                if (status === kakao.maps.services.Status.OK && first) {
+                  resolve(new kakao.maps.LatLng(first.y, first.x));
+                } else {
+                  resolve(null);
+                }
+              });
+            });
+
+            // 2. 여행지 중심 좌표 주변(location)을 우선으로 장소를 검색하는 헬퍼 함수
             const searchPlaceWithFallback = (queries: string[]): Promise<any | null> => {
               return new Promise((resolve) => {
                 const tryNext = (index: number) => {
@@ -71,14 +85,22 @@ export default function KakaoMap({ places, destination }: KakaoMapProps) {
                     tryNext(index + 1);
                     return;
                   }
-                  ps.keywordSearch(q, (data: any[], status: any) => {
-                    const first = data?.at(0);
-                    if (status === kakao.maps.services.Status.OK && first) {
-                      resolve(new kakao.maps.LatLng(first.y, first.x));
-                    } else {
-                      tryNext(index + 1);
-                    }
-                  });
+                  const searchOptions = destCoords
+                    ? { location: destCoords, radius: 20000 } // 여행지 반경 20km 이내 우선 검색!
+                    : undefined;
+
+                  ps.keywordSearch(
+                    q,
+                    (data: any[], status: any) => {
+                      const first = data?.at(0);
+                      if (status === kakao.maps.services.Status.OK && first) {
+                        resolve(new kakao.maps.LatLng(first.y, first.x));
+                      } else {
+                        tryNext(index + 1);
+                      }
+                    },
+                    searchOptions
+                  );
                 };
                 tryNext(0);
               });
