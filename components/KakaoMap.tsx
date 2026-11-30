@@ -97,7 +97,6 @@ export default function KakaoMap({ places, destination }: KakaoMapProps) {
             };
 
             const searchPromises = places.map(async (place) => {
-              // 1순위: 백엔드 카카오 REST API가 검증한 정확한 위도/경도가 있으면 바로 사용!
               if (typeof place.lat === 'number' && typeof place.lng === 'number') {
                 return {
                   place,
@@ -105,7 +104,6 @@ export default function KakaoMap({ places, destination }: KakaoMapProps) {
                 };
               }
 
-              // 2순위: 클라이언트 키워드 검색 폴백
               const compactName = place.place_name.replace(/\s+/g, '');
               const coreName = place.place_name.replace(/(둘레길|산책로|코스|거리|일대|주변)/g, '').trim();
 
@@ -135,16 +133,19 @@ export default function KakaoMap({ places, destination }: KakaoMapProps) {
                 bounds.extend(coords);
 
                 const content = `
-                  <div style="background:#2563eb; color:white; font-weight:bold; font-size:12px; padding:4px 9px; border-radius:20px; border:2px solid white; box-shadow:0 2px 6px rgba(0,0,0,0.3); white-space:nowrap;">
-                    ${place.order}. ${place.place_name}
+                  <div style="display:flex; flex-direction:column; align-items:center;">
+                    <div style="background:#2563eb; color:white; font-weight:bold; font-size:11px; padding:3px 8px; border-radius:20px; border:2px solid white; box-shadow:0 2px 6px rgba(0,0,0,0.3); white-space:nowrap;">
+                      ${place.order}. ${place.place_name}
+                    </div>
+                    <div style="width:8px; height:8px; background:#ef4444; border:2px solid white; border-radius:50%; margin-top:2px; box-shadow:0 1px 3px rgba(0,0,0,0.4);"></div>
                   </div>
                 `;
 
                 new kakao.maps.CustomOverlay({
                   position: coords,
                   content,
-                  yAnchor: 1.2 + (place.order % 2) * 0.4,
-                  zIndex: 100 - place.order,
+                  yAnchor: 1.0,
+                  zIndex: 200 - place.order,
                 }).setMap(map);
               });
 
