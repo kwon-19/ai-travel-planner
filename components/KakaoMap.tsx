@@ -85,17 +85,23 @@ export default function KakaoMap({ places, destination }: KakaoMapProps) {
             };
             const searchPromises = places.map(async (place) => {
               const compactName = place.place_name.replace(/\s+/g, '');
-              const shortName = place.place_name.split(' ').slice(0, 2).join(' ');
+              // '둘레길', '산책로', '코스', '거리' 등 수식어 제거 -> '광교산 둘레길' -> '광교산'
+              const coreName = place.place_name
+                .replace(/(둘레길|산책로|코스|거리|일대|주변)/g, '')
+                .trim();
 
               const coords = await searchPlaceWithFallback([
+                `${destination} ${coreName}`,
+                coreName,
                 place.search_keyword,
                 `${destination} ${place.place_name}`,
                 `${destination} ${compactName}`,
-                `${destination} ${shortName}`,
+                destination, // 최후 안전장치: 어떤 경우에도 핀 누락 방지
               ]);
 
               return coords ? { place, coords } : null;
             });
+
 
             Promise.all(searchPromises).then((results) => {
               const validResults = results.filter((r): r is { place: Place; coords: any } => r !== null);
