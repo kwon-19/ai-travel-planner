@@ -70,7 +70,8 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
   const [selectedDay, setSelectedDay] = useState<number>(1);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isSavingImg, setIsSavingImg] = useState(false);
-    const fileInputRef = useRef<HTMLInputElement>(null);
+  const [isAnalyzingImg, setIsAnalyzingImg] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const compressImageToBase64 = (file: File): Promise<string> => {
     return new Promise((resolve, reject) => {
@@ -169,7 +170,7 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
         .from('itineraries')
         .select('plan_data')
         .eq('room_id', roomId)
-        .single();
+        .maybeSingle();
       if (planData?.plan_data) setPlan(planData.plan_data);
     };
 
