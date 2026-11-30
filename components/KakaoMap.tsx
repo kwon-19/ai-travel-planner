@@ -58,6 +58,7 @@ export default function KakaoMap({ places, destination }: KakaoMapProps) {
 
             const ps = new kakao.maps.services.Places();
             const bounds = new kakao.maps.LatLngBounds();
+            const coreDest = destination.replace(/(시|군|구|도|특별시|광역시)$/g, '').trim();
 
             const searchPlaceWithFallback = (queries: string[]): Promise<any | null> => {
               return new Promise((resolve) => {
@@ -72,12 +73,21 @@ export default function KakaoMap({ places, destination }: KakaoMapProps) {
                     return;
                   }
                   ps.keywordSearch(q, (data: any[], status: any) => {
-                    const first = data?.at(0);
-                    if (status === kakao.maps.services.Status.OK && first) {
-                      resolve(new kakao.maps.LatLng(first.y, first.x));
-                    } else {
-                      tryNext(index + 1);
+                    if (status === kakao.maps.services.Status.OK && data && data.length > 0) {
+                      const localMatch = coreDest
+                        ? data.find(
+                            (d) =>
+                              d.address_name?.includes(coreDest) ||
+                              d.road_address_name?.includes(coreDest)
+                          )
+                        : data.at(0);
+                      const target = localMatch || data.at(0);
+                      if (target) {
+                        resolve(new kakao.maps.LatLng(target.y, target.x));
+                        return;
+                      }
                     }
+                    tryNext(index + 1);
                   });
                 };
                 tryNext(0);
