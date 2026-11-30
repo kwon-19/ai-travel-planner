@@ -111,8 +111,8 @@ export default function KakaoMap({ places, destination }: KakaoMapProps) {
               const coreName = place.place_name.replace(/(둘레길|산책로|코스|거리|일대|주변)/g, '').trim();
 
               const coords = await searchPlaceWithFallback([
-                `${destination} ${place.place_name}`,
                 place.place_name,
+                `${destination} ${place.place_name}`,
                 place.search_keyword,
                 `${destination} ${compactName}`,
                 `${destination} ${coreName}`,

@@ -94,7 +94,10 @@ async function verifyAndFixPlaces(plan: any, destination: string, restApiKey?: s
         usedNames.add(validMatch.place_name);
         prevCoords = { x: validMatch.x, y: validMatch.y };
       } else {
-        const isUserCustom = place.reason?.includes('요청') || place.place_name.includes('교습소') || place.place_name.includes('학원');
+        const isUserCustom =
+          place.reason?.includes('요청') ||
+          place.place_name.includes('교습소') ||
+          place.place_name.includes('학원');
         if (!isUserCustom) {
           const fallbackQuery = place.place_name.includes('시장')
             ? `${coreDest} 전통시장`
@@ -190,7 +193,7 @@ export async function POST(req: Request) {
           "category": "관광지",
           "reason": "이 장소를 추천한 이유 및 누구의 취향이 반영되었는지 설명",
           "estimated_cost": 0,
-          "recommended_menu": "식당이나 카페일 경우 대표 메뉴 2~3가지와 실제 가격대 (예: 수원 왕갈비탕 16,000원, 불고기 정식 18,000원 / 식당·카페가 아니면 빈 문자열)",
+          "recommended_menu": "식당·음식점·시장·카페일 경우 대표 메뉴 2~3가지와 실제 가격대 (예: 수원 왕갈비탕 16,000원, 불고기 정식 18,000원 / 음식 관련 장소가 아니면 빈 문자열)",
           "parking_info": "자차 이용 시 가장 가까운 실제 공영주차장 이름 및 주차 팁 (대중교통 전용일 경우 빈 문자열)",
           "transit_info": "이전 장소(또는 출발지)에서 이곳까지 대중교통(지하철/버스 번호, 정류장, 예상 소요시간) 이동 경로 (자차 전용일 경우 빈 문자열)"
         }
@@ -206,8 +209,8 @@ export async function POST(req: Request) {
    - 같은 카테고리(특히 '카페' -> '카페', '식당' -> '식당')를 절대 연속으로 배치하지 마세요!
    - 점심 식사는 반드시 **11:30 ~ 13:30** 사이에 '식당', 저녁 식사는 반드시 **17:30 ~ 19:30** 사이에 '식당' 배치.
    - 카페는 식사 시간이 아닌 휴식 시간대(10:00~11:00, 14:30~16:30, 20:00 이후)에만 하루 최대 1~2곳 분산 배치.
-3. 식당·카페 대표 메뉴와 가격 필수 기재:
-   - 카테고리가 '식당' 또는 '카페'인 장소는 반드시 'recommended_menu' 항목에 실제 판매하는 대표 메뉴와 가격을 적으세요. (예: "왕갈비탕 16,000원, 물냉면 11,000원")
+3. 식당·음식점·시장·카페 대표 메뉴와 가격 필수 기재:
+   - 카테고리가 '식당', '음식점', '카페', '시장'이거나 음식을 먹는 장소인 경우 반드시 'recommended_menu' 항목에 실제 판매하는 대표 메뉴 2~3가지와 가격을 적으세요. (예: "왕갈비탕 16,000원, 물냉면 11,000원" / 예: "순대국밥 10,000원, 모듬순대 15,000원")
 4. 사용자 지정 장소 절대 유지 및 실존 공식 상호명 사용:
    - 참여자가 대화에서 특정 상호명·학원·점포(예: '봄씨음악교습소')를 직접 언급한 경우 절대 다른 장소로 바꾸지 말고 원문 그대로 넣으세요.
    - AI가 추천하는 장소는 반드시 카카오맵에 실제 등록된 정확한 공식 명칭만 사용하세요.
