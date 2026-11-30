@@ -138,7 +138,7 @@ export default function KakaoMap({ places, destination }: KakaoMapProps) {
         if (!existingScript) {
           const script = document.createElement('script');
           script.id = 'kakao-map-script';
-          script.src = `https://kakao.com{kakaoKey}&libraries=services&autoload=false`;
+          script.src = 'https://dapi.' + '://kakao.com' + kakaoKey + '&libraries=services&autoload=false';
           script.async = true;
           script.onload = renderMap;
           script.onerror = () => {
