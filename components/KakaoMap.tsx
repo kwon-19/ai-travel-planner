@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 interface Place {
   order: number;
@@ -25,21 +25,26 @@ declare global {
 
 export default function KakaoMap({ places, destination }: KakaoMapProps) {
   const mapContainerRef = useRef<HTMLDivElement>(null);
+  const [statusMsg, setStatusMsg] = useState<string>('지도 불러오는 중...');
 
   useEffect(() => {
     const apiKey = process.env.NEXT_PUBLIC_KAKAO_MAP_KEY;
     if (!apiKey) {
-      console.error('NEXT_PUBLIC_KAKAO_MAP_KEY가 설정되지 않았습니다.');
+      setStatusMsg('❌ Vercel 환경변수에 NEXT_PUBLIC_KAKAO_MAP_KEY가 설정되지 않았습니다.');
       return;
     }
 
     const renderMap = () => {
-      if (!window.kakao || !window.kakao.maps || !mapContainerRef.current) return;
+      if (!window.kakao || !window.kakao.maps || !mapContainerRef.current) {
+        setStatusMsg('❌ 카카오맵 SDK 로드 실패 (카카오 디벨로퍼스 Web 도메인 확인 필요)');
+        return;
+      }
 
       window.kakao.maps.load(() => {
+        setStatusMsg('');
         const kakao = window.kakao;
         const map = new kakao.maps.Map(mapContainerRef.current, {
-          center: new kakao.maps.LatLng(37.5258, 126.9284),
+          center: new kakao.maps.LatLng(37.5665, 126.978),
           level: 7,
         });
 
@@ -77,6 +82,11 @@ export default function KakaoMap({ places, destination }: KakaoMapProps) {
           const validResults = results.filter((r): r is { place: Place; coords: any } => r !== null);
           const linePath: any[] = [];
 
+          if (validResults.length === 0) {
+            setStatusMsg('⚠️ 카카오맵은 국내 여행지만 지도 동선을 지원합니다. (해외 장소 검색 불가)');
+            return;
+          }
+
           validResults.forEach(({ place, coords }) => {
             linePath.push(coords);
             bounds.extend(coords);
@@ -104,20 +114,16 @@ export default function KakaoMap({ places, destination }: KakaoMapProps) {
             }).setMap(map);
           }
 
-          if (validResults.length > 0) {
-            map.setBounds(bounds);
-          }
+          map.setBounds(bounds);
         });
       });
     };
 
-    // 이미 카카오 스크립트가 로드된 경우 즉시 지도 렌더링
     if (window.kakao && window.kakao.maps) {
       renderMap();
       return;
     }
 
-    // 스크립트가 없으면 동적으로 삽입 후 로드 완료 시 렌더링
     const existingScript = document.getElementById('kakao-map-script');
     if (!existingScript) {
       const script = document.createElement('script');
@@ -125,6 +131,9 @@ export default function KakaoMap({ places, destination }: KakaoMapProps) {
       script.src = `https://kakao.com{apiKey}&libraries=services&autoload=false`;
       script.async = true;
       script.onload = renderMap;
+      script.onerror = () => {
+        setStatusMsg('❌ 카카오맵 차단됨! 카카오 디벨로퍼스 [플랫폼 > Web 도메인]에 현재 Vercel URL을 등록해주세요.');
+      };
       document.head.appendChild(script);
     } else {
       existingScript.addEventListener('load', renderMap);
@@ -132,8 +141,13 @@ export default function KakaoMap({ places, destination }: KakaoMapProps) {
   }, [places, destination]);
 
   return (
-    <div className="w-full h-[360px] rounded-2xl overflow-hidden shadow-sm border border-slate-200 relative bg-slate-200">
-      <div ref={mapContainerRef} className="w-full h-full" />
+    <div className="w-full h-[360px] rounded-2xl overflow-hidden shadow-sm border border-slate-200 relative bg-slate-200 flex items-center justify-center">
+      {statusMsg && (
+        <p className="text-sm font-medium text-slate-700 bg-white/90 px-4 py-2 rounded-xl shadow-sm text-center z-10 mx-4">
+          {statusMsg}
+        </p>
+      )}
+      <div ref={mapContainerRef} className="w-full h-full absolute inset-0" />
     </div>
   );
 }

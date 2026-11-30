@@ -367,9 +367,21 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
 
                 <div className="flex items-center gap-2 text-slate-700 bg-slate-100 px-4 py-2 rounded-xl">
                   <Wallet className="w-4 h-4 text-blue-600" />
-                  <span className="text-sm font-medium">총 예상 경비:</span>
-                  <span className="text-sm font-extrabold text-slate-900">
-                    {plan.total_estimated_cost.toLocaleString()}원
+                  <span className="text-sm font-medium">Day {selectedDay} 경비:</span>
+                  <span className="text-sm font-extrabold text-blue-600">
+                    {currentDayPlaces
+                      .reduce((sum, p) => sum + (Number(p.estimated_cost) || 0), 0)
+                      .toLocaleString()}
+                    원
+                  </span>
+                  <span className="text-slate-300">|</span>
+                  <span className="text-xs text-slate-500">
+                    전체{' '}
+                    {plan.days
+                      .flatMap((d) => d.places)
+                      .reduce((sum, p) => sum + (Number(p.estimated_cost) || 0), 0)
+                      .toLocaleString()}
+                    원
                   </span>
                 </div>
               </div>
