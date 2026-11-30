@@ -72,7 +72,6 @@ async function verifyAndFixPlaces(plan: any, destination: string, restApiKey?: s
 
       let validMatch: KakaoPlaceDoc | undefined;
 
-      // 1. 체인점일 경우 직전 장소 근처 지점 우선 검색
       if (isChain && prevCoords) {
         const nearChains = await searchKakaoLocal(brandPrefix, restApiKey, prevCoords);
         validMatch = nearChains.find(
@@ -82,7 +81,6 @@ async function verifyAndFixPlaces(plan: any, destination: string, restApiKey?: s
         );
       }
 
-      // 2. '수원 + 상호명' 조합 검색 (반드시 여행지 주소 포함 검증)
       if (!validMatch) {
         const candidates = await searchKakaoLocal(`${coreDest} ${place.place_name}`, restApiKey);
         validMatch = candidates.find(
@@ -92,7 +90,6 @@ async function verifyAndFixPlaces(plan: any, destination: string, restApiKey?: s
         );
       }
 
-      // 3. 상호명 단독 검색 (소규모 고유 상호용, 단 반드시 여행지 주소 포함 필수)
       if (!validMatch) {
         const exactCandidates = await searchKakaoLocal(place.place_name, restApiKey);
         validMatch = exactCandidates.find(
@@ -192,7 +189,7 @@ export async function POST(req: Request) {
         const { text } = await generateText({
           model: groq(modelId),
           maxRetries: 0,
-          system: `당신은 여러 명의 상충되는 여행 취향을 조율하고 현실적인 영업일, 식사 리듬, 대표 메뉴와 가격까지 설계하는 '베테랑 전문 여행 플래너'입니다.
+          system: `당신은 여러 명의 상충되는 여행 취향을 조율하고 현실적인 영업일, 식사 리듬, 대표 메뉴와 1인 기준 가격까지 설계하는 '베테랑 전문 여행 플래너'입니다.
 오늘 날짜는 **${todayStr}**입니다.
 
 반드시 아래 JSON 형식(마크다운 백틱이나 부가 설명 없이 순수 JSON 객체만)으로 응답하세요.
@@ -200,20 +197,20 @@ export async function POST(req: Request) {
 {
   "transport_mode": "car | public | mixed",
   "mediation_summary": "참여자들의 상충되는 의견을 어떻게 조율했는지 각자의 닉네임을 언급하며 친절하게 설명하는 한국어 브리핑 멘트",
-  "total_estimated_cost": 150000,
+  "total_estimated_cost": 45000,
   "days": [
     {
       "day": 1,
       "places": [
         {
           "order": 1,
-          "time": "09:30",
+          "time": "12:00",
           "place_name": "실제 존재하는 정확한 상호명 또는 랜드마크 공식 명칭",
           "search_keyword": "카카오맵에서 검색할 정확한 키워드 (예: 수원화성)",
-          "category": "관광지",
+          "category": "식당",
           "reason": "이 장소를 추천한 이유 및 누구의 취향이 반영되었는지 설명",
-          "estimated_cost": 0,
-          "recommended_menu": "식당·음식점·시장·카페일 경우 대표 메뉴 2~3가지와 실제 가격대 (예: 수원 왕갈비탕 16,000원, 불고기 정식 18,000원 / 음식 관련 장소가 아니면 빈 문자열)",
+          "estimated_cost": 15000,
+          "recommended_menu": "식당·음식점·시장·카페일 경우 대표 메뉴 2~3가지와 개별 가격 (예: 들깨삼계탕 15,000원, 한방삼계탕 16,000원 / 음식 관련 장소가 아니면 빈 문자열)",
           "parking_info": "자차 이용 시 가장 가까운 실제 공영주차장 이름 및 주차 팁 (대중교통 전용일 경우 빈 문자열)",
           "transit_info": "이전 장소(또는 출발지)에서 이곳까지 대중교통(지하철/버스 번호, 정류장, 예상 소요시간) 이동 경로 (자차 전용일 경우 빈 문자열)"
         }
@@ -227,10 +224,11 @@ export async function POST(req: Request) {
 2. 식사 시간대 엄수 및 카페·식당 연속 배치 금지:
    - 카페->카페, 식당->식당 연속 배치를 절대 금지합니다.
    - 점심은 11:30~13:30, 저녁은 17:30~19:30에 식당을 배치하고, 카페는 휴식 시간대(10:00~11:00, 14:30~16:30, 20:00 이후)에 하루 최대 1~2곳만 분산 배치하세요.
-3. 식당·음식점·시장·카페 대표 메뉴와 가격 필수:
-   - 음식 관련 장소는 반드시 'recommended_menu'에 실제 대표 메뉴 2~3가지와 가격을 적으세요.
-4. 사용자 지정 장소 절대 유지:
-   - 참여자가 직접 요청한 상호명(예: '봄씨음악교습소')은 절대 다른 장소로 바꾸지 말고 원문 그대로 넣으세요.
+3. 식당·음식점·시장·카페 대표 메뉴와 1인 1메뉴 기준 예상 비용(estimated_cost):
+   - 음식 관련 장소는 'recommended_menu'에 실제 대표 메뉴 2~3가지와 각 메뉴 가격을 적으세요.
+   - **중요**: 'estimated_cost'에는 추천 메뉴 3가지 가격을 모두 합산하지 말고, **1명이 대표 메뉴 1개만 주문해서 먹을 때의 1인 기준 금액**(예: 들깨삼계탕 15,000원, 한방삼계탕 16,000원이면 estimated_cost는 15000 / 아메리카노 4,500원, 라떼 5,000원이면 estimated_cost는 5000)만 넣으세요!
+4. 사용자 지정 장소 유지 및 삭제 요청 반영:
+   - 참여자가 새로 추가 요청한 상호명은 유지하되, 참여자가 "OO은 빼줘", "제외해줘"라고 요청한 장소는 일정에서 즉시 삭제하세요.
 5. 이동수단 안내: 자차 언급 시 'parking_info'에 근처 공영주차장을, 대중교통 언급/기본 시 'transit_info'에 이동 경로를 적으세요.`,
           prompt: `
 [여행 정보]
