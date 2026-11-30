@@ -12,13 +12,23 @@ interface KakaoPlaceDoc {
 }
 
 // 카카오 로컬 REST API로 장소 검색 헬퍼
-async function searchKakaoLocal(query: string, restApiKey: string): Promise<KakaoPlaceDoc[]> {
+async function searchKakaoLocal(
+  query: string,
+  restApiKey: string,
+  nearCoords?: { x: string; y: string }
+): Promise<KakaoPlaceDoc[]> {
   try {
     const host = ['dapi', 'kakao', 'com'].join('.');
     const url = new URL(`https://${host}`);
     url.pathname = ['v2', 'local', 'search', 'keyword.json'].join('/');
     url.searchParams.set('query', query);
     url.searchParams.set('size', '5');
+    if (nearCoords) {
+      url.searchParams.set('x', nearCoords.x);
+      url.searchParams.set('y', nearCoords.y);
+      url.searchParams.set('radius', '3000');
+      url.searchParams.set('sort', 'distance');
+    }
 
     const res = await fetch(url.toString(), {
       headers: {
@@ -33,7 +43,7 @@ async function searchKakaoLocal(query: string, restApiKey: string): Promise<Kaka
   }
 }
 
-// 여행지(예: '수원')에 실제 존재하는 장소인지 검증하고, 없으면 실존 장소로 자동 교체
+// 여행지(예: '수원')에 실제 존재하는 장소인지 검증하고, 체인점은 직전 장소와 가장 가까운 지점으로 자동 보정
 async function verifyAndFixPlaces(plan: any, destination: string, restApiKey?: string) {
   if (!restApiKey || !plan?.days) return plan;
 
@@ -42,29 +52,46 @@ async function verifyAndFixPlaces(plan: any, destination: string, restApiKey?: s
 
   for (const dayObj of plan.days) {
     if (!Array.isArray(dayObj.places)) continue;
+    let prevCoords: { x: string; y: string } | undefined = undefined;
 
     for (const place of dayObj.places) {
-      // 1. AI가 추천한 장소명으로 카카오 로컬 검색
-      const candidates = await searchKakaoLocal(`${coreDest} ${place.place_name}`, restApiKey);
-      // 검색 결과 중 실제 여행지(coreDest) 주소에 속하는 장소만 필터링
-      const validMatch = candidates.find(
-        (doc) =>
-          doc.address_name.includes(coreDest) ||
-          doc.road_address_name.includes(coreDest)
+      // 체인점일 경우 지점명을 떼어낸 브랜드명(예: '스타벅스 수원망포역점' -> '스타벅스')으로 직전 장소 근처 지점 우선 탐색
+      const brandPrefix = place.place_name.split(' ').at(0) || '';
+      const isChain = ['스타벅스', '투썸플레이스', '메가커피', '컴포즈커피', '이디야', '빽다방', '폴바셋', '할리스', '맥도날드', '버거킹', '올리브영'].some(
+        (b) => brandPrefix.includes(b)
       );
 
+      let validMatch: KakaoPlaceDoc | undefined;
+
+      if (isChain && prevCoords) {
+        const nearChains = await searchKakaoLocal(brandPrefix, restApiKey, prevCoords);
+        validMatch = nearChains.find(
+          (doc) =>
+            (doc.address_name.includes(coreDest) || doc.road_address_name.includes(coreDest)) &&
+            !usedNames.has(doc.place_name)
+        );
+      }
+
+      if (!validMatch) {
+        const candidates = await searchKakaoLocal(`${coreDest} ${place.place_name}`, restApiKey);
+        validMatch = candidates.find(
+          (doc) =>
+            doc.address_name.includes(coreDest) ||
+            doc.road_address_name.includes(coreDest)
+        );
+      }
+
       if (validMatch) {
-        // 실존 확인 완료 -> 카카오 공식 상호명으로 정규화
         place.place_name = validMatch.place_name;
         place.search_keyword = `${coreDest} ${validMatch.place_name}`;
         usedNames.add(validMatch.place_name);
+        prevCoords = { x: validMatch.x, y: validMatch.y };
       } else {
-        // 2. 유령 장소('수원 중앙시장' 등)인 경우 -> 해당 지역의 실제 인기 장소로 자동 교체
         const fallbackQuery = place.place_name.includes('시장')
           ? `${coreDest} 전통시장`
           : `${coreDest} ${place.category || '맛집'}`;
 
-        const fallbackList = await searchKakaoLocal(fallbackQuery, restApiKey);
+        const fallbackList = await searchKakaoLocal(fallbackQuery, restApiKey, prevCoords);
         const replacement = fallbackList.find(
           (doc) =>
             (doc.address_name.includes(coreDest) || doc.road_address_name.includes(coreDest)) &&
@@ -74,8 +101,9 @@ async function verifyAndFixPlaces(plan: any, destination: string, restApiKey?: s
         if (replacement) {
           place.place_name = replacement.place_name;
           place.search_keyword = `${coreDest} ${replacement.place_name}`;
-          place.reason = `${place.reason} (카카오맵 실존 확인된 ${coreDest} 대표 장소로 반영)`;
+          place.reason = `${place.reason} (카카오맵 실존 확인된 ${coreDest} 인근 장소로 반영)`;
           usedNames.add(replacement.place_name);
+          prevCoords = { x: replacement.x, y: replacement.y };
         }
       }
     }

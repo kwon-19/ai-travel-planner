@@ -197,13 +197,13 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
         const img = new window.Image();
         img.onload = () => {
           const canvas = document.createElement('canvas');
-          const MAX_WIDTH = 800;
+          const MAX_WIDTH = 512;
           const scale = img.width > MAX_WIDTH ? MAX_WIDTH / img.width : 1;
           canvas.width = img.width * scale;
           canvas.height = img.height * scale;
           const ctx = canvas.getContext('2d');
           ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
-          resolve(canvas.toDataURL('image/jpeg', 0.8));
+          resolve(canvas.toDataURL('image/jpeg', 0.7));
         };
         img.onerror = reject;
         img.src = event.target?.result as string;
@@ -230,8 +230,9 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
         }),
       });
 
-      if (!res.ok) throw new Error('이미지 분석 실패');
-      const { result } = await res.json();
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || '이미지 분석 실패');
+      const { result } = data;
 
       await supabase.from('messages').insert([
         {
