@@ -32,12 +32,11 @@ export default function KakaoMap({ places, destination }: KakaoMapProps) {
 
     const initMap = async () => {
       try {
-        // 서버(Secret 환경변수)에서 안전하게 키 조회
         const res = await fetch('/api/map-config');
         const { kakaoKey } = await res.json();
 
         if (!kakaoKey) {
-          if (isMounted) setStatusMsg('❌ Vercel 환경변수에 KAKAO_MAP_KEY(Secret)가 설정되지 않았습니다.');
+          if (isMounted) setStatusMsg('❌ Vercel 환경변수에 KAKAO_MAP_KEY가 설정되지 않았습니다.');
           return;
         }
 
@@ -60,33 +59,43 @@ export default function KakaoMap({ places, destination }: KakaoMapProps) {
             const ps = new kakao.maps.services.Places();
             const bounds = new kakao.maps.LatLngBounds();
 
-            const searchPromises = places.map(
-              (place) =>
-                new Promise<{ place: Place; coords: any } | null>((resolve) => {
-                  ps.keywordSearch(place.search_keyword, (data: any[], status: any) => {
+            const searchPlaceWithFallback = (queries: string[]): Promise<any | null> => {
+              return new Promise((resolve) => {
+                const tryNext = (index: number) => {
+                  if (index >= queries.length) {
+                    resolve(null);
+                    return;
+                  }
+                  const q = queries[index]?.trim();
+                  if (!q) {
+                    tryNext(index + 1);
+                    return;
+                  }
+                  ps.keywordSearch(q, (data: any[], status: any) => {
                     const first = data?.at(0);
                     if (status === kakao.maps.services.Status.OK && first) {
-                      resolve({
-                        place,
-                        coords: new kakao.maps.LatLng(first.y, first.x),
-                      });
+                      resolve(new kakao.maps.LatLng(first.y, first.x));
                     } else {
-                      ps.keywordSearch(`${destination} ${place.place_name}`, (retryData: any[], retryStatus: any) => {
-                        const retryFirst = retryData?.at(0);
-                        if (retryStatus === kakao.maps.services.Status.OK && retryFirst) {
-                          resolve({
-                            place,
-                            coords: new kakao.maps.LatLng(retryFirst.y, retryFirst.x),
-                          });
-                        } else {
-                          resolve(null);
-                        }
-                      });
+                      tryNext(index + 1);
                     }
                   });
-                })
-            );
+                };
+                tryNext(0);
+              });
+            };
+            const searchPromises = places.map(async (place) => {
+              const compactName = place.place_name.replace(/\s+/g, '');
+              const shortName = place.place_name.split(' ').slice(0, 2).join(' ');
 
+              const coords = await searchPlaceWithFallback([
+                place.search_keyword,
+                `${destination} ${place.place_name}`,
+                `${destination} ${compactName}`,
+                `${destination} ${shortName}`,
+              ]);
+
+              return coords ? { place, coords } : null;
+            });
 
             Promise.all(searchPromises).then((results) => {
               const validResults = results.filter((r): r is { place: Place; coords: any } => r !== null);
@@ -140,11 +149,11 @@ export default function KakaoMap({ places, destination }: KakaoMapProps) {
           script.id = 'kakao-map-script';
           const host = ['dapi', 'kakao', 'com'].join('.');
           const mapUrl = new URL(`https://${host}`);
-            mapUrl.pathname = ['v2', 'maps', 'sdk.js'].join('/');
-            mapUrl.searchParams.set('appkey', kakaoKey);
-            mapUrl.searchParams.set('libraries', 'services');
-            mapUrl.searchParams.set('autoload', 'false');
-            script.src = mapUrl.toString();
+          mapUrl.pathname = ['v2', 'maps', 'sdk.js'].join('/');
+          mapUrl.searchParams.set('appkey', kakaoKey);
+          mapUrl.searchParams.set('libraries', 'services');
+          mapUrl.searchParams.set('autoload', 'false');
+          script.src = mapUrl.toString();
           script.async = true;
           script.onload = renderMap;
           script.onerror = () => {
@@ -162,8 +171,6 @@ export default function KakaoMap({ places, destination }: KakaoMapProps) {
     };
 
     void initMap();
-
-    initMap();
     return () => {
       isMounted = false;
     };
