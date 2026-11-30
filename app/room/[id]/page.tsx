@@ -3,7 +3,22 @@
 import { use, useEffect, useState, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 import KakaoMap from '@/components/KakaoMap';
-import { Send, Share2, Sparkles, Check, Map, Clock, Wallet, Loader2 } from 'lucide-react';
+import { toPng } from 'html-to-image';
+import {
+  Send,
+  Share2,
+  Sparkles,
+  Check,
+  Map,
+  Clock,
+  Wallet,
+  Loader2,
+  Users,
+  Download,
+  Car,
+  Bus,
+  ImagePlus,
+} from 'lucide-react';
 
 interface Message {
   id: string;
@@ -28,6 +43,8 @@ interface Place {
   category: string;
   reason: string;
   estimated_cost: number;
+  parking_info?: string;
+  transit_info?: string;
 }
 
 interface PlanData {
@@ -52,9 +69,72 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
   const [plan, setPlan] = useState<PlanData | null>(null);
   const [selectedDay, setSelectedDay] = useState<number>(1);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isSavingImg, setIsSavingImg] = useState(false);
+    const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const compressImageToBase64 = (file: File): Promise<string> => {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const img = new window.Image();
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          const MAX_WIDTH = 800;
+          const scale = img.width > MAX_WIDTH ? MAX_WIDTH / img.width : 1;
+          canvas.width = img.width * scale;
+          canvas.height = img.height * scale;
+          const ctx = canvas.getContext('2d');
+          ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/jpeg', 0.8));
+        };
+        img.onerror = reject;
+        img.src = event.target?.result as string;
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+  };
+
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.item(0);
+    if (!file || !nickname || isAnalyzingImg) return;
+
+    setIsAnalyzingImg(true);
+    try {
+      const base64 = await compressImageToBase64(file);
+
+      const res = await fetch('/api/analyze-image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageBase64: base64,
+          destination: room?.destination || '',
+        }),
+      });
+
+      if (!res.ok) throw new Error('이미지 분석 실패');
+      const { result } = await res.json();
+
+      await supabase.from('messages').insert([
+        {
+          room_id: roomId,
+          sender_name: nickname,
+          content: `📷 [사진 장소 추천] '${result.place_name}' (${result.category}) — ${result.description}\n👉 이 장소를 여행 일정에 꼭 넣어주세요!`,
+          is_ai: false,
+        },
+      ]);
+    } catch (err) {
+      console.error(err);
+      alert('사진 속 장소를 인식하지 못했습니다. 간판이나 풍경이 잘 보이는 사진으로 다시 시도해주세요.');
+    } finally {
+      setIsAnalyzingImg(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
   const [mobileTab, setMobileTab] = useState<'chat' | 'plan'>('chat');
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const summaryCardRef = useRef<HTMLDivElement>(null);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -211,34 +291,90 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
       alert(`링크를 직접 복사해주세요: ${url}`);
     }
   };
+
+  // 카톡 공유용 요약 이미지 저장 함수
+  const handleSaveSummaryImage = async () => {
+    if (!summaryCardRef.current || isSavingImg) return;
+    setIsSavingImg(true);
+    try {
+      const dataUrl = await toPng(summaryCardRef.current, {
+        cacheBust: true,
+        backgroundColor: '#ffffff',
+        pixelRatio: 2,
+      });
+      const link = document.createElement('a');
+      link.download = `${room?.title || '여행일정'}_요약.png`;
+      link.href = dataUrl;
+      link.click();
+    } catch (err) {
+      console.error('이미지 저장 실패:', err);
+      alert('요약 이미지 생성 중 오류가 발생했습니다.');
+    } finally {
+      setIsSavingImg(false);
+    }
+  };
   if (!nickname) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
-        <form onSubmit={handleJoinRoom} className="bg-white p-8 rounded-2xl shadow-md max-w-sm w-full">
-          <h2 className="text-xl font-bold text-slate-900 mb-2">
-            {room ? `'${room.title}' 초대장` : '여행 방 입장하기'}
-          </h2>
-          <p className="text-sm text-slate-500 mb-4">대화방에서 사용할 닉네임을 입력해주세요.</p>
-          <input
-            type="text"
-            required
-            placeholder="예: 지연"
-            value={tempNickname}
-            onChange={(e) => setTempNickname(e.target.value)}
-            className="w-full px-3 py-2 border border-slate-300 rounded-lg mb-4 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
-          />
-          <button
-            type="submit"
-            className="w-full bg-blue-600 text-white font-semibold py-2.5 rounded-lg hover:bg-blue-700 cursor-pointer"
-          >
-            입장하기
-          </button>
-        </form>
+          <form onSubmit={handleSendMessage} className="p-4 bg-white flex items-center gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              onChange={handleImageUpload}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={isAnalyzingImg}
+              title="사진 첨부하여 장소 인식"
+              className="bg-slate-100 hover:bg-slate-200 text-slate-700 p-2.5 rounded-xl transition cursor-pointer disabled:opacity-50 shrink-0"
+            >
+              {isAnalyzingImg ? (
+                <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+              ) : (
+                <ImagePlus className="w-4 h-4" />
+              )}
+            </button>
+
+            <input
+              type="text"
+              placeholder={isAnalyzingImg ? 'AI가 사진 속 장소를 찾는 중...' : '메시지 입력 또는 사진 첨부...'}
+              value={newMessage}
+              onChange={(e) => setNewMessage(e.target.value)}
+              disabled={isAnalyzingImg}
+              className="flex-1 px-3.5 py-2 border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            <button
+              type="submit"
+              disabled={isAnalyzingImg}
+              className="bg-blue-600 hover:bg-blue-700 text-white p-2.5 rounded-xl transition cursor-pointer disabled:opacity-50 shrink-0"
+            >
+              <Send className="w-4 h-4" />
+            </button>
+          </form>
       </div>
     );
   }
 
+  // 대화방 참여자 목록 자동 추출 (내 닉네임 + 채팅 발신자 + 입장 알림)
+  const participantSet = new Set<string>([nickname]);
+  messages.forEach((m) => {
+    if (!m.is_ai && m.sender_name !== 'SYSTEM' && m.sender_name !== 'AI_PLANNER') {
+      participantSet.add(m.sender_name);
+    } else if (m.sender_name === 'SYSTEM' && m.content.includes('님이 대화에 참여했습니다.')) {
+      const joinedName = m.content.replace('님이 대화에 참여했습니다.', '').trim();
+      if (joinedName) participantSet.add(joinedName);
+    }
+  });
+  const participants = Array.from(participantSet);
+
   const currentDayPlaces = plan?.days.find((d) => d.day === selectedDay)?.places || [];
+  const totalCostAllDays =
+    plan?.days
+      .flatMap((d) => d.places)
+      .reduce((sum, p) => sum + (Number(p.estimated_cost) || 0), 0) || 0;
 
   return (
     <div className="h-screen flex flex-col bg-slate-100">
@@ -250,12 +386,28 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
               {room?.destination} · {room?.days === 1 ? '당일치기' : `${(room?.days || 1) - 1}박 ${room?.days}일`}
             </span>
           </div>
-          <p className="text-xs text-slate-500">내 닉네임: {nickname}</p>
+          {/* 참여자 리스트 표시 */}
+          <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+            <Users className="w-3.5 h-3.5 text-slate-400" />
+            <span className="text-xs font-medium text-slate-500">참여자 ({participants.length}명):</span>
+            {participants.map((p) => (
+              <span
+                key={p}
+                className={`text-[11px] px-2 py-0.5 rounded-full font-medium ${
+                  p === nickname
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-slate-100 text-slate-700'
+                }`}
+              >
+                {p}{p === nickname ? ' (나)' : ''}
+              </span>
+            ))}
+          </div>
         </div>
 
         <button
           onClick={handleCopyLink}
-          className="flex items-center gap-1.5 text-xs md:text-sm bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-1.5 rounded-lg font-medium transition cursor-pointer"
+          className="flex items-center gap-1.5 text-xs md:text-sm bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-1.5 rounded-lg font-medium transition cursor-pointer shrink-0"
         >
           {copied ? <Check className="w-4 h-4 text-green-600" /> : <Share2 className="w-4 h-4" />}
           <span>{copied ? '링크 복사됨!' : '일행 초대하기'}</span>
@@ -377,7 +529,7 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
             </div>
           ) : (
             <div className="p-4 md:p-6 max-w-4xl mx-auto w-full space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-4 bg-white p-4 rounded-2xl shadow-sm border border-slate-200">
+              <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-4 rounded-2xl shadow-sm border border-slate-200">
                 <div className="flex gap-2">
                   {plan.days.map((d) => (
                     <button
@@ -394,60 +546,102 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
                   ))}
                 </div>
 
-                <div className="flex items-center gap-2 text-slate-700 bg-slate-100 px-4 py-2 rounded-xl">
-                  <Wallet className="w-4 h-4 text-blue-600" />
-                  <span className="text-sm font-medium">Day {selectedDay} 경비:</span>
-                  <span className="text-sm font-extrabold text-blue-600">
-                    {currentDayPlaces
-                      .reduce((sum, p) => sum + (Number(p.estimated_cost) || 0), 0)
-                      .toLocaleString()}
-                    원
-                  </span>
-                  <span className="text-slate-300">|</span>
-                  <span className="text-xs text-slate-500">
-                    전체{' '}
-                    {plan.days
-                      .flatMap((d) => d.places)
-                      .reduce((sum, p) => sum + (Number(p.estimated_cost) || 0), 0)
-                      .toLocaleString()}
-                    원
-                  </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-2 text-slate-700 bg-slate-100 px-3 py-2 rounded-xl">
+                    <Wallet className="w-4 h-4 text-blue-600" />
+                    <span className="text-xs md:text-sm font-medium">Day {selectedDay}:</span>
+                    <span className="text-xs md:text-sm font-extrabold text-blue-600">
+                      {currentDayPlaces
+                        .reduce((sum, p) => sum + (Number(p.estimated_cost) || 0), 0)
+                        .toLocaleString()}
+                      원
+                    </span>
+                    <span className="text-slate-300">|</span>
+                    <span className="text-xs text-slate-500">
+                      전체 {totalCostAllDays.toLocaleString()}원
+                    </span>
+                  </div>
+
+                  <button
+                    onClick={handleSaveSummaryImage}
+                    disabled={isSavingImg}
+                    className="flex items-center gap-1.5 bg-amber-400 hover:bg-amber-500 text-slate-900 font-bold text-xs md:text-sm px-3.5 py-2 rounded-xl shadow-sm transition cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>{isSavingImg ? '이미지 생성 중...' : '카톡 공유용 요약 저장'}</span>
+                  </button>
                 </div>
               </div>
 
               <KakaoMap places={currentDayPlaces} destination={room?.destination || ''} />
 
-              <div className="space-y-3">
-                {currentDayPlaces.map((place) => (
-                  <div
-                    key={place.order}
-                    className="bg-white p-4 md:p-5 rounded-2xl shadow-sm border border-slate-200 flex items-start gap-4"
-                  >
-                    <div className="w-8 h-8 rounded-full bg-blue-600 text-white font-bold flex items-center justify-center shrink-0 text-sm">
-                      {place.order}
-                    </div>
-                    <div className="flex-1">
-                      <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-bold text-blue-600 flex items-center gap-1">
-                            <Clock className="w-3.5 h-3.5" />
-                            {place.time}
-                          </span>
-                          <span className="font-bold text-base text-slate-900">{place.place_name}</span>
-                          <span className="text-xs bg-slate-100 text-slate-600 px-2 py-0.5 rounded-md">
-                            {place.category}
+              {/* 캡처 대상 요약 카드 영역 */}
+              <div ref={summaryCardRef} className="bg-white p-5 md:p-6 rounded-2xl shadow-sm border border-slate-200 space-y-4">
+                <div className="border-b border-slate-100 pb-3 flex items-center justify-between">
+                  <div>
+                    <span className="text-xs font-bold text-blue-600 uppercase tracking-wider">AI TRAVEL PLAN</span>
+                    <h2 className="text-lg md:text-xl font-extrabold text-slate-900 mt-0.5">
+                      {room?.title} · Day {selectedDay} 일정표
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      함께하는 일행: {participants.join(', ')} | 총 예상 경비: {totalCostAllDays.toLocaleString()}원
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  {currentDayPlaces.map((place) => (
+                    <div
+                      key={place.order}
+                      className="bg-slate-50 p-4 rounded-xl border border-slate-200/80 flex items-start gap-3.5"
+                    >
+                      <div className="w-7 h-7 rounded-full bg-blue-600 text-white font-bold flex items-center justify-center shrink-0 text-xs">
+                        {place.order}
+                      </div>
+                      <div className="flex-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-bold text-blue-600 flex items-center gap-1">
+                              <Clock className="w-3.5 h-3.5" />
+                              {place.time}
+                            </span>
+                            <span className="font-bold text-base text-slate-900">{place.place_name}</span>
+                            <span className="text-xs bg-white border border-slate-200 text-slate-600 px-2 py-0.5 rounded-md">
+                              {place.category}
+                            </span>
+                          </div>
+                          <span className="text-xs font-semibold text-slate-600">
+                            예상 {place.estimated_cost.toLocaleString()}원
                           </span>
                         </div>
-                        <span className="text-xs font-semibold text-slate-500">
-                          예상 {place.estimated_cost.toLocaleString()}원
-                        </span>
+                        <p className="text-xs md:text-sm text-slate-600 mt-1.5 leading-relaxed">
+                          💡 {place.reason}
+                        </p>
+                                                {/* 자차 이용 시 공영주차장 추천 */}
+                        {place.parking_info && (
+                          <div className="mt-2 flex items-start gap-2 bg-emerald-50 border border-emerald-200/80 text-emerald-900 px-3 py-2 rounded-lg text-xs">
+                            <Car className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                            <div>
+                              <span className="font-bold">추천 공영주차장: </span>
+                              <span>{place.parking_info}</span>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* 대중교통 이용 시 이동 경로 */}
+                        {place.transit_info && (
+                          <div className="mt-2 flex items-start gap-2 bg-sky-50 border border-sky-200/80 text-sky-900 px-3 py-2 rounded-lg text-xs">
+                            <Bus className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
+                            <div>
+                              <span className="font-bold">대중교통 경로: </span>
+                              <span>{place.transit_info}</span>
+                            </div>
+                          </div>
+                        )}
                       </div>
-                      <p className="text-sm text-slate-600 bg-slate-50 p-2.5 rounded-lg mt-2">
-                        💡 {place.reason}
-                      </p>
                     </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
             </div>
           )}

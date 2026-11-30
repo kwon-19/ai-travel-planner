@@ -14,6 +14,7 @@
     "@ai-sdk/openai": "^4.0.125",
     "@supabase/supabase-js": "^2.119.2",
     "ai": "^7.0.183",
+    "html-to-image": "^1.11.13",
     "lucide-react": "^1.81.0",
     "next": "16.4.6",
     "react": "19.3.0",
