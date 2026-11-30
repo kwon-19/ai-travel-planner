@@ -137,7 +137,7 @@ export default function KakaoMap({ places, destination }: KakaoMapProps) {
                 }).setMap(map);
               }
 
-              map.setBounds(bounds);
+              map.setBounds(bounds, 80, 60, 80, 60);
             });
           });
         };
