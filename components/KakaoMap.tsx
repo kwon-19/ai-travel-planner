@@ -46,7 +46,7 @@ export default function KakaoMap({ places, destination }: KakaoMapProps) {
             return;
           }
 
-            window.kakao.maps.load(async () => {
+          window.kakao.maps.load(() => {
             if (isMounted) setStatusMsg('');
             const kakao = window.kakao;
             const map = new kakao.maps.Map(mapContainerRef.current, {
@@ -59,20 +59,6 @@ export default function KakaoMap({ places, destination }: KakaoMapProps) {
             const ps = new kakao.maps.services.Places();
             const bounds = new kakao.maps.LatLngBounds();
 
-            // 1. 여행지(destination, 예: '수원')의 중심 좌표를 먼저 조회
-            const destCoords: any = await new Promise((resolve) => {
-              if (!destination) return resolve(null);
-              ps.keywordSearch(destination, (data: any[], status: any) => {
-                const first = data?.at(0);
-                if (status === kakao.maps.services.Status.OK && first) {
-                  resolve(new kakao.maps.LatLng(first.y, first.x));
-                } else {
-                  resolve(null);
-                }
-              });
-            });
-
-            // 2. 여행지 중심 좌표 주변(location)을 우선으로 장소를 검색하는 헬퍼 함수
             const searchPlaceWithFallback = (queries: string[]): Promise<any | null> => {
               return new Promise((resolve) => {
                 const tryNext = (index: number) => {
@@ -85,45 +71,34 @@ export default function KakaoMap({ places, destination }: KakaoMapProps) {
                     tryNext(index + 1);
                     return;
                   }
-                  const searchOptions = destCoords
-                    ? { location: destCoords, radius: 20000 } // 여행지 반경 20km 이내 우선 검색!
-                    : undefined;
-
-                  ps.keywordSearch(
-                    q,
-                    (data: any[], status: any) => {
-                      const first = data?.at(0);
-                      if (status === kakao.maps.services.Status.OK && first) {
-                        resolve(new kakao.maps.LatLng(first.y, first.x));
-                      } else {
-                        tryNext(index + 1);
-                      }
-                    },
-                    searchOptions
-                  );
+                  ps.keywordSearch(q, (data: any[], status: any) => {
+                    const first = data?.at(0);
+                    if (status === kakao.maps.services.Status.OK && first) {
+                      resolve(new kakao.maps.LatLng(first.y, first.x));
+                    } else {
+                      tryNext(index + 1);
+                    }
+                  });
                 };
                 tryNext(0);
               });
             };
+
             const searchPromises = places.map(async (place) => {
               const compactName = place.place_name.replace(/\s+/g, '');
-              // '둘레길', '산책로', '코스', '거리' 등 수식어 제거 -> '광교산 둘레길' -> '광교산'
-              const coreName = place.place_name
-                .replace(/(둘레길|산책로|코스|거리|일대|주변)/g, '')
-                .trim();
+              const coreName = place.place_name.replace(/(둘레길|산책로|코스|거리|일대|주변)/g, '').trim();
 
               const coords = await searchPlaceWithFallback([
-                `${destination} ${coreName}`,
-                coreName,
                 place.search_keyword,
                 `${destination} ${place.place_name}`,
                 `${destination} ${compactName}`,
-                destination, // 최후 안전장치: 어떤 경우에도 핀 누락 방지
+                `${destination} ${coreName}`,
+                coreName,
+                destination,
               ]);
 
               return coords ? { place, coords } : null;
             });
-
 
             Promise.all(searchPromises).then((results) => {
               const validResults = results.filter((r): r is { place: Place; coords: any } => r !== null);
@@ -148,6 +123,7 @@ export default function KakaoMap({ places, destination }: KakaoMapProps) {
                   position: coords,
                   content,
                   yAnchor: 1.3,
+                  zIndex: 100 - place.order,
                 }).setMap(map);
               });
 

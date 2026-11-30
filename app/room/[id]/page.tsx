@@ -73,6 +73,7 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
   const [isSavingImg, setIsSavingImg] = useState(false);
   const [isAnalyzingImg, setIsAnalyzingImg] = useState(false);
   const [mobileTab, setMobileTab] = useState<'chat' | 'plan'>('chat');
+  const [onlineUsers, setOnlineUsers] = useState<string[]>([]);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const summaryCardRef = useRef<HTMLDivElement>(null);
@@ -117,8 +118,16 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
 
     fetchInitialData();
 
-    const channel = supabase
-      .channel(`room_${roomId}`)
+    const activeName = savedName || nickname;
+    const channel = supabase.channel(`room_${roomId}`, {
+      config: {
+        presence: {
+          key: activeName || 'guest',
+        },
+      },
+    });
+
+    channel
       .on(
         'postgres_changes',
         {
@@ -150,12 +159,35 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
           }
         }
       )
-      .subscribe();
+      .on('presence', { event: 'sync' }, () => {
+        const state = channel.presenceState();
+        const activeNames = Object.keys(state).filter((k) => k && k !== 'guest');
+        setOnlineUsers(activeNames);
+      })
+      .on('presence', { event: 'leave' }, ({ key }) => {
+        if (key && key !== 'guest' && key !== activeName) {
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `leave_${Date.now()}_${key}`,
+              sender_name: 'SYSTEM',
+              content: `${key}님이 대화를 나갔습니다.`,
+              is_ai: true,
+              created_at: new Date().toISOString(),
+            },
+          ]);
+        }
+      })
+      .subscribe(async (status) => {
+        if (status === 'SUBSCRIBED' && activeName) {
+          await channel.track({ user: activeName, online_at: new Date().toISOString() });
+        }
+      });
 
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [roomId]);
+  }, [roomId, nickname]);
 
   const handleJoinRoom = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -190,48 +222,30 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
     ]);
   };
 
-  const compressImageToBase64 = (file: File): Promise<string> => {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        const img = new window.Image();
-        img.onload = () => {
-          const canvas = document.createElement('canvas');
-          const MAX_WIDTH = 512;
-          const scale = img.width > MAX_WIDTH ? MAX_WIDTH / img.width : 1;
-          canvas.width = img.width * scale;
-          canvas.height = img.height * scale;
-          const ctx = canvas.getContext('2d');
-          ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
-          resolve(canvas.toDataURL('image/jpeg', 0.7));
-        };
-        img.onerror = reject;
-        img.src = event.target?.result as string;
-      };
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    });
-  };
-
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.item(0);
     if (!file || !nickname || isAnalyzingImg) return;
 
     setIsAnalyzingImg(true);
     try {
-      const base64 = await compressImageToBase64(file);
+      const { createWorker } = await import('tesseract.js');
+      const worker = await createWorker('kor+eng');
+      const ret = await worker.recognize(file);
+      await worker.terminate();
+
+      const ocrText = ret.data.text;
 
       const res = await fetch('/api/analyze-image', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          imageBase64: base64,
+          ocrText,
           destination: room?.destination || '',
         }),
       });
 
       const data = await res.json();
-      if (!res.ok) throw new Error(data?.error || '이미지 분석 실패');
+      if (!res.ok) throw new Error(data?.error || '장소 인식 실패');
       const { result } = data;
 
       await supabase.from('messages').insert([
@@ -242,9 +256,9 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
           is_ai: false,
         },
       ]);
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
-      alert('사진 속 장소를 인식하지 못했습니다. 간판이나 풍경이 잘 보이는 사진으로 다시 시도해주세요.');
+      alert(err?.message || '사진 속 장소를 인식하지 못했습니다.');
     } finally {
       setIsAnalyzingImg(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -342,16 +356,7 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
     );
   }
 
-  const participantSet = new Set<string>([nickname]);
-  messages.forEach((m) => {
-    if (!m.is_ai && m.sender_name !== 'SYSTEM' && m.sender_name !== 'AI_PLANNER') {
-      participantSet.add(m.sender_name);
-    } else if (m.sender_name === 'SYSTEM' && m.content.includes('님이 대화에 참여했습니다.')) {
-      const joinedName = m.content.replace('님이 대화에 참여했습니다.', '').trim();
-      if (joinedName) participantSet.add(joinedName);
-    }
-  });
-  const participants = Array.from(participantSet);
+  const participants = onlineUsers.length > 0 ? onlineUsers : [nickname];
 
   const currentDayPlaces = plan?.days.find((d) => d.day === selectedDay)?.places || [];
   const totalCostAllDays =
@@ -371,14 +376,14 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
           </div>
           <div className="flex items-center gap-1.5 mt-1 flex-wrap">
             <Users className="w-3.5 h-3.5 text-slate-400" />
-            <span className="text-xs font-medium text-slate-500">참여자 ({participants.length}명):</span>
+            <span className="text-xs font-medium text-slate-500">현재 접속자 ({participants.length}명):</span>
             {participants.map((p) => (
               <span
                 key={p}
                 className={`text-[11px] px-2 py-0.5 rounded-full font-medium ${
                   p === nickname
                     ? 'bg-blue-600 text-white'
-                    : 'bg-slate-100 text-slate-700'
+                    : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                 }`}
               >
                 {p}{p === nickname ? ' (나)' : ''}
@@ -506,7 +511,7 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
 
             <input
               type="text"
-              placeholder={isAnalyzingImg ? 'AI가 사진 속 장소를 찾는 중...' : '메시지 입력 또는 사진 첨부...'}
+              placeholder={isAnalyzingImg ? '사진 속 글자 읽는 중...' : '메시지 입력 또는 사진 첨부...'}
               value={newMessage}
               onChange={(e) => setNewMessage(e.target.value)}
               disabled={isAnalyzingImg}
