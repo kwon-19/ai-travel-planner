@@ -48,6 +48,7 @@ interface Place {
 }
 
 interface PlanData {
+  transport_mode?: string;
   mediation_summary: string;
   total_estimated_cost: number;
   days: {
@@ -71,71 +72,11 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
   const [isGenerating, setIsGenerating] = useState(false);
   const [isSavingImg, setIsSavingImg] = useState(false);
   const [isAnalyzingImg, setIsAnalyzingImg] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
-  const compressImageToBase64 = (file: File): Promise<string> => {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        const img = new window.Image();
-        img.onload = () => {
-          const canvas = document.createElement('canvas');
-          const MAX_WIDTH = 800;
-          const scale = img.width > MAX_WIDTH ? MAX_WIDTH / img.width : 1;
-          canvas.width = img.width * scale;
-          canvas.height = img.height * scale;
-          const ctx = canvas.getContext('2d');
-          ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
-          resolve(canvas.toDataURL('image/jpeg', 0.8));
-        };
-        img.onerror = reject;
-        img.src = event.target?.result as string;
-      };
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    });
-  };
-
-  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.item(0);
-    if (!file || !nickname || isAnalyzingImg) return;
-
-    setIsAnalyzingImg(true);
-    try {
-      const base64 = await compressImageToBase64(file);
-
-      const res = await fetch('/api/analyze-image', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          imageBase64: base64,
-          destination: room?.destination || '',
-        }),
-      });
-
-      if (!res.ok) throw new Error('이미지 분석 실패');
-      const { result } = await res.json();
-
-      await supabase.from('messages').insert([
-        {
-          room_id: roomId,
-          sender_name: nickname,
-          content: `📷 [사진 장소 추천] '${result.place_name}' (${result.category}) — ${result.description}\n👉 이 장소를 여행 일정에 꼭 넣어주세요!`,
-          is_ai: false,
-        },
-      ]);
-    } catch (err) {
-      console.error(err);
-      alert('사진 속 장소를 인식하지 못했습니다. 간판이나 풍경이 잘 보이는 사진으로 다시 시도해주세요.');
-    } finally {
-      setIsAnalyzingImg(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
-    }
-  };
   const [mobileTab, setMobileTab] = useState<'chat' | 'plan'>('chat');
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const summaryCardRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -249,6 +190,66 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
     ]);
   };
 
+  const compressImageToBase64 = (file: File): Promise<string> => {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const img = new window.Image();
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          const MAX_WIDTH = 800;
+          const scale = img.width > MAX_WIDTH ? MAX_WIDTH / img.width : 1;
+          canvas.width = img.width * scale;
+          canvas.height = img.height * scale;
+          const ctx = canvas.getContext('2d');
+          ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/jpeg', 0.8));
+        };
+        img.onerror = reject;
+        img.src = event.target?.result as string;
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+  };
+
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.item(0);
+    if (!file || !nickname || isAnalyzingImg) return;
+
+    setIsAnalyzingImg(true);
+    try {
+      const base64 = await compressImageToBase64(file);
+
+      const res = await fetch('/api/analyze-image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageBase64: base64,
+          destination: room?.destination || '',
+        }),
+      });
+
+      if (!res.ok) throw new Error('이미지 분석 실패');
+      const { result } = await res.json();
+
+      await supabase.from('messages').insert([
+        {
+          room_id: roomId,
+          sender_name: nickname,
+          content: `📷 [사진 장소 추천] '${result.place_name}' (${result.category}) — ${result.description}\n👉 이 장소를 여행 일정에 꼭 넣어주세요!`,
+          is_ai: false,
+        },
+      ]);
+    } catch (err) {
+      console.error(err);
+      alert('사진 속 장소를 인식하지 못했습니다. 간판이나 풍경이 잘 보이는 사진으로 다시 시도해주세요.');
+    } finally {
+      setIsAnalyzingImg(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
   const handleGeneratePlan = async () => {
     if (isGenerating) return;
     setIsGenerating(true);
@@ -293,7 +294,6 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
     }
   };
 
-  // 카톡 공유용 요약 이미지 저장 함수
   const handleSaveSummaryImage = async () => {
     if (!summaryCardRef.current || isSavingImg) return;
     setIsSavingImg(true);
@@ -317,49 +317,30 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
   if (!nickname) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
-          <form onSubmit={handleSendMessage} className="p-4 bg-white flex items-center gap-2">
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*"
-              onChange={handleImageUpload}
-              className="hidden"
-            />
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={isAnalyzingImg}
-              title="사진 첨부하여 장소 인식"
-              className="bg-slate-100 hover:bg-slate-200 text-slate-700 p-2.5 rounded-xl transition cursor-pointer disabled:opacity-50 shrink-0"
-            >
-              {isAnalyzingImg ? (
-                <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
-              ) : (
-                <ImagePlus className="w-4 h-4" />
-              )}
-            </button>
-
-            <input
-              type="text"
-              placeholder={isAnalyzingImg ? 'AI가 사진 속 장소를 찾는 중...' : '메시지 입력 또는 사진 첨부...'}
-              value={newMessage}
-              onChange={(e) => setNewMessage(e.target.value)}
-              disabled={isAnalyzingImg}
-              className="flex-1 px-3.5 py-2 border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
-            <button
-              type="submit"
-              disabled={isAnalyzingImg}
-              className="bg-blue-600 hover:bg-blue-700 text-white p-2.5 rounded-xl transition cursor-pointer disabled:opacity-50 shrink-0"
-            >
-              <Send className="w-4 h-4" />
-            </button>
-          </form>
+        <form onSubmit={handleJoinRoom} className="bg-white p-8 rounded-2xl shadow-md max-w-sm w-full">
+          <h2 className="text-xl font-bold text-slate-900 mb-2">
+            {room ? `'${room.title}' 초대장` : '여행 방 입장하기'}
+          </h2>
+          <p className="text-sm text-slate-500 mb-4">대화방에서 사용할 닉네임을 입력해주세요.</p>
+          <input
+            type="text"
+            required
+            placeholder="예: 지연"
+            value={tempNickname}
+            onChange={(e) => setTempNickname(e.target.value)}
+            className="w-full px-3 py-2 border border-slate-300 rounded-lg mb-4 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+          <button
+            type="submit"
+            className="w-full bg-blue-600 text-white font-semibold py-2.5 rounded-lg hover:bg-blue-700 cursor-pointer"
+          >
+            입장하기
+          </button>
+        </form>
       </div>
     );
   }
 
-  // 대화방 참여자 목록 자동 추출 (내 닉네임 + 채팅 발신자 + 입장 알림)
   const participantSet = new Set<string>([nickname]);
   messages.forEach((m) => {
     if (!m.is_ai && m.sender_name !== 'SYSTEM' && m.sender_name !== 'AI_PLANNER') {
@@ -387,7 +368,6 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
               {room?.destination} · {room?.days === 1 ? '당일치기' : `${(room?.days || 1) - 1}박 ${room?.days}일`}
             </span>
           </div>
-          {/* 참여자 리스트 표시 */}
           <div className="flex items-center gap-1.5 mt-1 flex-wrap">
             <Users className="w-3.5 h-3.5 text-slate-400" />
             <span className="text-xs font-medium text-slate-500">참여자 ({participants.length}명):</span>
@@ -501,17 +481,40 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
             </button>
           </div>
 
-          <form onSubmit={handleSendMessage} className="p-4 bg-white flex gap-2">
+          <form onSubmit={handleSendMessage} className="p-4 bg-white flex items-center gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              onChange={handleImageUpload}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={isAnalyzingImg}
+              title="사진 첨부하여 장소 인식"
+              className="bg-slate-100 hover:bg-slate-200 text-slate-700 p-2.5 rounded-xl transition cursor-pointer disabled:opacity-50 shrink-0"
+            >
+              {isAnalyzingImg ? (
+                <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+              ) : (
+                <ImagePlus className="w-4 h-4" />
+              )}
+            </button>
+
             <input
               type="text"
-              placeholder="예: 난 맛집 위주, 걷는 건 최소화해줘!"
+              placeholder={isAnalyzingImg ? 'AI가 사진 속 장소를 찾는 중...' : '메시지 입력 또는 사진 첨부...'}
               value={newMessage}
               onChange={(e) => setNewMessage(e.target.value)}
+              disabled={isAnalyzingImg}
               className="flex-1 px-3.5 py-2 border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
             <button
               type="submit"
-              className="bg-blue-600 hover:bg-blue-700 text-white p-2.5 rounded-xl transition cursor-pointer"
+              disabled={isAnalyzingImg}
+              className="bg-blue-600 hover:bg-blue-700 text-white p-2.5 rounded-xl transition cursor-pointer disabled:opacity-50 shrink-0"
             >
               <Send className="w-4 h-4" />
             </button>
@@ -576,11 +579,15 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
 
               <KakaoMap places={currentDayPlaces} destination={room?.destination || ''} />
 
-              {/* 캡처 대상 요약 카드 영역 */}
-              <div ref={summaryCardRef} className="bg-white p-5 md:p-6 rounded-2xl shadow-sm border border-slate-200 space-y-4">
+              <div
+                ref={summaryCardRef}
+                className="bg-white p-5 md:p-6 rounded-2xl shadow-sm border border-slate-200 space-y-4"
+              >
                 <div className="border-b border-slate-100 pb-3 flex items-center justify-between">
                   <div>
-                    <span className="text-xs font-bold text-blue-600 uppercase tracking-wider">AI TRAVEL PLAN</span>
+                    <span className="text-xs font-bold text-blue-600 uppercase tracking-wider">
+                      AI TRAVEL PLAN
+                    </span>
                     <h2 className="text-lg md:text-xl font-extrabold text-slate-900 mt-0.5">
                       {room?.title} · Day {selectedDay} 일정표
                     </h2>
@@ -618,7 +625,7 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
                         <p className="text-xs md:text-sm text-slate-600 mt-1.5 leading-relaxed">
                           💡 {place.reason}
                         </p>
-                                                {/* 자차 이용 시 공영주차장 추천 */}
+
                         {place.parking_info && (
                           <div className="mt-2 flex items-start gap-2 bg-emerald-50 border border-emerald-200/80 text-emerald-900 px-3 py-2 rounded-lg text-xs">
                             <Car className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
@@ -629,7 +636,6 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
                           </div>
                         )}
 
-                        {/* 대중교통 이용 시 이동 경로 */}
                         {place.transit_info && (
                           <div className="mt-2 flex items-start gap-2 bg-sky-50 border border-sky-200/80 text-sky-900 px-3 py-2 rounded-lg text-xs">
                             <Bus className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
