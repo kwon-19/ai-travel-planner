@@ -7,7 +7,6 @@ export async function POST(req: Request) {
   try {
     const { roomId } = await req.json();
 
-    // 1. 방 정보 조회
     const { data: room } = await supabase
       .from('rooms')
       .select('*')
@@ -18,32 +17,27 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: '방을 찾을 수 없습니다.' }, { status: 404 });
     }
 
-    // 2. 채팅 내역 전체 조회
     const { data: messages } = await supabase
       .from('messages')
       .select('*')
       .eq('room_id', roomId)
       .order('created_at', { ascending: true });
 
-    // 3. 기존에 생성된 일정이 있는지 확인
     const { data: existingItinerary } = await supabase
       .from('itineraries')
       .select('plan_data')
       .eq('room_id', roomId)
-      .single();
+      .maybeSingle();
 
     const chatHistoryText = (messages || [])
       .filter((m) => m.sender_name !== 'SYSTEM')
       .map((m) => `${m.is_ai ? '[AI 플래너]' : m.sender_name}: ${m.content}`)
       .join('\n');
 
-    // 4. 초고속 Groq AI 호출 (generateText로 순수 JSON 생성)
-    // 오늘 날짜와 요일 계산 (한국 시간 KST 기준 -> 정기 휴무일 필터링용)
     const nowKst = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Seoul' }));
     const daysOfWeek = ['일요일', '월요일', '화요일', '수요일', '목요일', '금요일', '토요일'];
     const todayStr = `${nowKst.getFullYear()}년 ${nowKst.getMonth() + 1}월 ${nowKst.getDate()}일 (${daysOfWeek[nowKst.getDay()]})`;
 
-    // 4. 초고속 Groq AI 호출 (generateText로 순수 JSON 생성)
     const candidateModels = [
       'openai/gpt-oss-120b',
       'meta-llama/llama-4-scout-17b-16e-instruct',
@@ -90,7 +84,7 @@ export async function POST(req: Request) {
 1. 휴무일 철저 제외:
    - 여행 시작 기준일(${todayStr}) 및 각 일차의 요일을 고려하여, 해당 요일이 정기 휴무일(예: 월요일 휴무 박물관/미술관/카페/식당 등)이거나 브레이크타임에 걸리는 곳은 절대 추천하지 마세요. 영업 중인 곳만 엄선하세요.
 2. 식사 시간대 엄수 및 카페·식당 연속 배치 절대 금지:
-   - 같은 카테고리(특히 '카페' -> '카페', '식당' -> '식당')를 절대 연속으로 배치하지 마세요! (예: 4번 카페 다음 5번 카페 금지)
+   - 같은 카테고리(특히 '카페' -> '카페', '식당' -> '식당')를 절대 연속으로 배치하지 마세요!
    - 식사 시간 규칙:
      * 아침 식사: 08:00 ~ 09:30 (필요 시)
      * 점심 식사: 반드시 **11:30 ~ 13:30** 사이에 '식당' 배치
@@ -120,14 +114,27 @@ ${chatHistoryText || '아직 특별한 요구사항 없음'}
           `,
         });
 
-    // 5. 생성된 일정을 itineraries 테이블에 저장
+        const jsonMatch = text.match(/\{[\s\S]*\}/);
+        const jsonString = jsonMatch?.at(0);
+        if (!jsonString) throw new Error('JSON 형식을 찾을 수 없습니다.');
+        generatedPlan = JSON.parse(jsonString);
+        break;
+      } catch (e) {
+        console.warn(`${modelId} 호출 실패:`, e);
+        lastErr = e;
+      }
+    }
+
+    if (!generatedPlan) {
+      throw lastErr || new Error('AI 일정 생성 실패');
+    }
+
     await supabase.from('itineraries').upsert({
       room_id: roomId,
       plan_data: generatedPlan,
       updated_at: new Date().toISOString(),
     });
 
-    // 6. 채팅방에 AI의 중재 브리핑 메시지 전송
     await supabase.from('messages').insert([
       {
         room_id: roomId,
