@@ -2,8 +2,8 @@
 
 import { use, useEffect, useState, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
-import { Send, Share2, Sparkles, Check, Map, Clock, Wallet, Loader2 } from 'lucide-react';
 import KakaoMap from '@/components/KakaoMap';
+import { Send, Share2, Sparkles, Check, Map, Clock, Wallet, Loader2 } from 'lucide-react';
 
 interface Message {
   id: string;
@@ -39,7 +39,6 @@ interface PlanData {
   }[];
 }
 
-// 1. useParams() 대신 props의 params를 use()로 받아옴
 export default function RoomPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: roomId } = use(params);
 
@@ -53,6 +52,7 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
   const [plan, setPlan] = useState<PlanData | null>(null);
   const [selectedDay, setSelectedDay] = useState<number>(1);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [mobileTab, setMobileTab] = useState<'chat' | 'plan'>('chat');
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -180,15 +180,15 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
       });
 
       if (!res.ok) throw new Error('API 호출 실패');
+      setMobileTab('plan');
     } catch (err) {
       console.error(err);
-      alert('AI 일정 생성 중 오류가 발생했습니다. .env.local의 API 키를 확인해주세요.');
+      alert('AI 일정 생성 중 오류가 발생했습니다.');
     } finally {
       setIsGenerating(false);
     }
   };
 
-  // 2. HTTP 환경(192.168.x.x)에서도 작동하는 안전한 클립보드 복사
   const handleCopyLink = async () => {
     const url = window.location.href;
     try {
@@ -211,7 +211,6 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
       alert(`링크를 직접 복사해주세요: ${url}`);
     }
   };
-
   if (!nickname) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
@@ -243,10 +242,10 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
 
   return (
     <div className="h-screen flex flex-col bg-slate-100">
-      <header className="bg-white border-b border-slate-200 px-6 py-3 flex items-center justify-between shrink-0">
+      <header className="bg-white border-b border-slate-200 px-4 md:px-6 py-3 flex items-center justify-between shrink-0">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="font-bold text-lg text-slate-900">{room?.title || '로딩 중...'}</h1>
+            <h1 className="font-bold text-base md:text-lg text-slate-900">{room?.title || '로딩 중...'}</h1>
             <span className="text-xs bg-blue-100 text-blue-700 font-semibold px-2 py-0.5 rounded-full">
               {room?.destination} · {room?.days === 1 ? '당일치기' : `${(room?.days || 1) - 1}박 ${room?.days}일`}
             </span>
@@ -256,15 +255,42 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
 
         <button
           onClick={handleCopyLink}
-          className="flex items-center gap-1.5 text-sm bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-1.5 rounded-lg font-medium transition cursor-pointer"
+          className="flex items-center gap-1.5 text-xs md:text-sm bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-1.5 rounded-lg font-medium transition cursor-pointer"
         >
           {copied ? <Check className="w-4 h-4 text-green-600" /> : <Share2 className="w-4 h-4" />}
           <span>{copied ? '링크 복사됨!' : '일행 초대하기'}</span>
         </button>
       </header>
 
+      <div className="flex md:hidden bg-white border-b border-slate-200 shrink-0">
+        <button
+          onClick={() => setMobileTab('chat')}
+          className={`flex-1 py-2.5 text-sm font-bold border-b-2 transition cursor-pointer ${
+            mobileTab === 'chat'
+              ? 'border-blue-600 text-blue-600'
+              : 'border-transparent text-slate-500'
+          }`}
+        >
+          💬 실시간 채팅
+        </button>
+        <button
+          onClick={() => setMobileTab('plan')}
+          className={`flex-1 py-2.5 text-sm font-bold border-b-2 transition cursor-pointer ${
+            mobileTab === 'plan'
+              ? 'border-blue-600 text-blue-600'
+              : 'border-transparent text-slate-500'
+          }`}
+        >
+          🗺️ 일정 & 지도 {plan ? `(${plan.days.length}일)` : ''}
+        </button>
+      </div>
+
       <div className="flex-1 flex overflow-hidden">
-        <section className="w-full md:w-[420px] bg-white border-r border-slate-200 flex flex-col shrink-0">
+        <section
+          className={`${
+            mobileTab === 'chat' ? 'flex' : 'hidden'
+          } md:flex w-full md:w-[420px] bg-white border-r border-slate-200 flex-col shrink-0`}
+        >
           <div className="flex-1 overflow-y-auto p-4 space-y-3">
             {messages.map((msg) => {
               const isMe = msg.sender_name === nickname && !msg.is_ai;
@@ -338,16 +364,19 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
             </button>
           </form>
         </section>
-
-        <section className="flex-1 flex flex-col bg-slate-50 overflow-y-auto">
+        <section
+          className={`${
+            mobileTab === 'plan' ? 'flex' : 'hidden'
+          } md:flex flex-1 flex-col bg-slate-50 overflow-y-auto`}
+        >
           {!plan ? (
-            <div className="flex-1 flex flex-col items-center justify-center text-slate-400 p-8">
+            <div className="flex-1 flex flex-col items-center justify-center text-slate-400 p-8 text-center">
               <Map className="w-16 h-16 mb-3 text-slate-300" />
               <p className="font-medium text-slate-600">아직 생성된 여행 일정이 없습니다</p>
-              <p className="text-sm mt-1">좌측 채팅창에서 원하는 조건을 입력하고 AI 일정 생성 버튼을 눌러보세요!</p>
+              <p className="text-sm mt-1">채팅 탭에서 원하는 조건을 입력하고 AI 일정 생성 버튼을 눌러보세요!</p>
             </div>
           ) : (
-            <div className="p-6 max-w-4xl mx-auto w-full space-y-6">
+            <div className="p-4 md:p-6 max-w-4xl mx-auto w-full space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-4 bg-white p-4 rounded-2xl shadow-sm border border-slate-200">
                 <div className="flex gap-2">
                   {plan.days.map((d) => (
@@ -392,7 +421,7 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
                 {currentDayPlaces.map((place) => (
                   <div
                     key={place.order}
-                    className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 flex items-start gap-4"
+                    className="bg-white p-4 md:p-5 rounded-2xl shadow-sm border border-slate-200 flex items-start gap-4"
                   >
                     <div className="w-8 h-8 rounded-full bg-blue-600 text-white font-bold flex items-center justify-center shrink-0 text-sm">
                       {place.order}
@@ -404,7 +433,7 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
                             <Clock className="w-3.5 h-3.5" />
                             {place.time}
                           </span>
-                          <h3 className="font-bold text-base text-slate-900">{place.place_name}</h3>
+                          <span className="font-bold text-base text-slate-900">{place.place_name}</span>
                           <span className="text-xs bg-slate-100 text-slate-600 px-2 py-0.5 rounded-md">
                             {place.category}
                           </span>
