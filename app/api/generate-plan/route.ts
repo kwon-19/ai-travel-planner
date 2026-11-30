@@ -3,6 +3,87 @@ import { generateText } from 'ai';
 import { groq } from '@ai-sdk/groq';
 import { supabase } from '@/lib/supabase';
 
+interface KakaoPlaceDoc {
+  place_name: string;
+  address_name: string;
+  road_address_name: string;
+  x: string;
+  y: string;
+}
+
+// 카카오 로컬 REST API로 장소 검색 헬퍼
+async function searchKakaoLocal(query: string, restApiKey: string): Promise<KakaoPlaceDoc[]> {
+  try {
+    const host = ['dapi', 'kakao', 'com'].join('.');
+    const url = new URL(`https://${host}`);
+    url.pathname = ['v2', 'local', 'search', 'keyword.json'].join('/');
+    url.searchParams.set('query', query);
+    url.searchParams.set('size', '5');
+
+    const res = await fetch(url.toString(), {
+      headers: {
+        Authorization: `KakaoAK ${restApiKey}`,
+      },
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return data.documents || [];
+  } catch {
+    return [];
+  }
+}
+
+// 여행지(예: '수원')에 실제 존재하는 장소인지 검증하고, 없으면 실존 장소로 자동 교체
+async function verifyAndFixPlaces(plan: any, destination: string, restApiKey?: string) {
+  if (!restApiKey || !plan?.days) return plan;
+
+  const coreDest = destination.replace(/(시|군|구|도|특별시|광역시)$/g, '').trim();
+  const usedNames = new Set<string>();
+
+  for (const dayObj of plan.days) {
+    if (!Array.isArray(dayObj.places)) continue;
+
+    for (const place of dayObj.places) {
+      // 1. AI가 추천한 장소명으로 카카오 로컬 검색
+      const candidates = await searchKakaoLocal(`${coreDest} ${place.place_name}`, restApiKey);
+      // 검색 결과 중 실제 여행지(coreDest) 주소에 속하는 장소만 필터링
+      const validMatch = candidates.find(
+        (doc) =>
+          doc.address_name.includes(coreDest) ||
+          doc.road_address_name.includes(coreDest)
+      );
+
+      if (validMatch) {
+        // 실존 확인 완료 -> 카카오 공식 상호명으로 정규화
+        place.place_name = validMatch.place_name;
+        place.search_keyword = `${coreDest} ${validMatch.place_name}`;
+        usedNames.add(validMatch.place_name);
+      } else {
+        // 2. 유령 장소('수원 중앙시장' 등)인 경우 -> 해당 지역의 실제 인기 장소로 자동 교체
+        const fallbackQuery = place.place_name.includes('시장')
+          ? `${coreDest} 전통시장`
+          : `${coreDest} ${place.category || '맛집'}`;
+
+        const fallbackList = await searchKakaoLocal(fallbackQuery, restApiKey);
+        const replacement = fallbackList.find(
+          (doc) =>
+            (doc.address_name.includes(coreDest) || doc.road_address_name.includes(coreDest)) &&
+            !usedNames.has(doc.place_name)
+        );
+
+        if (replacement) {
+          place.place_name = replacement.place_name;
+          place.search_keyword = `${coreDest} ${replacement.place_name}`;
+          place.reason = `${place.reason} (카카오맵 실존 확인된 ${coreDest} 대표 장소로 반영)`;
+          usedNames.add(replacement.place_name);
+        }
+      }
+    }
+  }
+
+  return plan;
+}
+
 export async function POST(req: Request) {
   try {
     const { roomId } = await req.json();
@@ -82,23 +163,20 @@ export async function POST(req: Request) {
 
 [핵심 규칙 - 반드시 모두 준수할 것!]
 1. 휴무일 철저 제외:
-   - 여행 시작 기준일(${todayStr}) 및 각 일차의 요일을 고려하여, 해당 요일이 정기 휴무일(예: 월요일 휴무 박물관/미술관/카페/식당 등)이거나 브레이크타임에 걸리는 곳은 절대 추천하지 마세요. 영업 중인 곳만 엄선하세요.
+   - 여행 시작 기준일(${todayStr}) 및 각 일차의 요일을 고려하여, 해당 요일이 정기 휴무일(예: 월요일 휴무 박물관/미술관/카페/식당 등)이거나 브레이크타임에 걸리는 곳은 절대 추천하지 마세요.
 2. 식사 시간대 엄수 및 카페·식당 연속 배치 절대 금지:
    - 같은 카테고리(특히 '카페' -> '카페', '식당' -> '식당')를 절대 연속으로 배치하지 마세요!
    - 식사 시간 규칙:
-     * 아침 식사: 08:00 ~ 09:30 (필요 시)
      * 점심 식사: 반드시 **11:30 ~ 13:30** 사이에 '식당' 배치
      * 저녁 식사: 반드시 **17:30 ~ 19:30** 사이에 '식당' 배치
    - 카페/디저트 시간 규칙:
-     * 카페는 식사 시간이 아닌 애매한 휴식 시간대인 **오전(10:00~11:00)** 또는 **오후(14:30~16:30)**, 또는 **저녁 식사 후(20:00 이후)**에만 배치하고, 하루 일정 중 카페는 최대 1~2곳만 분산 배치하세요.
-   - 식당과 카페 사이에는 반드시 '관광지', '쇼핑', '산책', '문화체험' 등 활동 코스를 넣어 여행 리듬을 살리세요.
-3. 사용자 지정 장소 절대 유지 및 실존 장소 원칙:
-   - 참여자가 대화에서 특정 상호명·점포·학원·건물 이름(예: '봄씨음악교습소')을 직접 언급하여 넣어달라고 요청한 경우, AI가 임의로 다른 장소로 절대 바꾸지 말고 사용자가 말한 상호명 그대로 'place_name'과 'search_keyword'에 넣으세요.
-   - 사용자가 직접 지목하지 않고 AI가 새로 추천하는 장소에 한해서만 카카오맵에서 검색되는 공식 상호명을 사용하세요.
+     * 카페는 식사 시간이 아닌 휴식 시간대인 **오전(10:00~11:00)** 또는 **오후(14:30~16:30)**, 또는 **저녁 식사 후(20:00 이후)**에만 배치하고 하루 최대 1~2곳만 배치하세요.
+3. 사용자 지정 장소 절대 유지 및 100% 실존 공식 상호명 사용:
+   - 참여자가 대화에서 특정 상호명·학원·점포(예: '봄씨음악교습소')를 직접 언급한 경우 절대 다른 장소로 바꾸지 말고 원문 그대로 넣으세요.
+   - AI가 추천하는 장소는 반드시 카카오맵에 실제 등록된 정확한 공식 명칭만 사용하세요. ('수원 중앙시장'처럼 없는 이름을 지어내지 말고 '수원 팔달문시장', '수원 지동시장', '수원 못골종합시장' 등 실제 명칭만 사용)
 4. 갈등 중재: 참여자들의 의견이 다를 경우 이동 거리를 최소화하는 동선을 짜고, 'mediation_summary'에 각 참여자의 닉네임을 언급하며 어떻게 절충했는지 한국어로 친절하게 설명하세요.
 5. 이동수단 맞춤 안내:
-   - 대화에서 '차', '자차', '운전', '렌트카' 언급이 있으면 'transport_mode'를 "car"로 설정하고, 모든 장소의 'parking_info'에 근처 실제 공영주차장 이름과 주차 팁을 구체적으로 적으세요.
-   - '대중교통', '버스', '지하철', '뚜벅이' 언급이 있거나 별도 언급이 없으면 'transport_mode'를 "public"으로 설정하고, 'transit_info'에 이전 장소에서 오는 구체적인 버스/지하철 경로와 소요시간을 적으세요.
+   - 자차 언급 시 'parking_info'에 근처 실제 공영주차장 이름과 주차 팁을, 대중교통/뚜벅이 언급 또는 기본 시 'transit_info'에 구체적인 버스/지하철 경로와 소요시간을 적으세요.
 6. 부분 수정: 기존 일정이 있고 대화 마지막 부분에서 특정 장소나 시간 변경을 요청했다면, 나머지 일정은 유지하고 요청된 부분만 수정하세요.`,
           prompt: `
 [여행 정보]
@@ -128,6 +206,13 @@ ${chatHistoryText || '아직 특별한 요구사항 없음'}
     if (!generatedPlan) {
       throw lastErr || new Error('AI 일정 생성 실패');
     }
+
+    // 카카오 로컬 REST API로 모든 장소 실존 검증 및 자동 교체
+    generatedPlan = await verifyAndFixPlaces(
+      generatedPlan,
+      room.destination,
+      process.env.KAKAO_REST_API_KEY
+    );
 
     await supabase.from('itineraries').upsert({
       room_id: roomId,

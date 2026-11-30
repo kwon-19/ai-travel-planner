@@ -1,6 +1,4 @@
 import { NextResponse } from 'next/server';
-import { generateText } from 'ai';
-import { groq } from '@ai-sdk/groq';
 
 export async function POST(req: Request) {
   try {
@@ -10,21 +8,45 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: '이미지 데이터가 없습니다.' }, { status: 400 });
     }
 
-    // Data URL 접두사(data:image/jpeg;base64,) 제거 후 순수 Base64 데이터 추출
-    const base64Data = imageBase64.includes(',')
-      ? imageBase64.split(',').at(1) || imageBase64
-      : imageBase64;
+    const apiKey = process.env.GROQ_API_KEY;
+    if (!apiKey) {
+      return NextResponse.json({ error: 'GROQ_API_KEY가 설정되지 않았습니다.' }, { status: 500 });
+    }
 
-    const { text } = await generateText({
-      model: groq('meta-llama/llama-4-scout-17b-16e-instruct'),
-      maxRetries: 1,
-      messages: [
-        {
-          role: 'user',
-          content: [
-            {
-              type: 'text',
-              text: `당신은 한국의 여행지, 맛집, 카페, 쇼핑몰, 랜드마크를 정확히 찾아내는 여행 전문가입니다.
+    // Data URL 형식 보장 (data:image/jpeg;base64,...)
+    const imageUrl = imageBase64.startsWith('data:')
+      ? imageBase64
+      : `data:image/jpeg;base64,${imageBase64}`;
+
+    // 현재 Groq에서 활성화된 비전 모델 후보 순차 시도
+    const visionModels = [
+      'meta-llama/llama-4-scout-17b-16e-instruct',
+      'meta-llama/llama-4-maverick-17b-128e-instruct',
+      'llama-3.2-90b-vision-preview',
+      'llama-3.2-11b-vision-preview',
+    ];
+
+    let parsedResult = null;
+    let lastError = '';
+
+    for (const modelId of visionModels) {
+      try {
+        const res = await fetch('https://groq.com', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({
+            model: modelId,
+            temperature: 0.2,
+            messages: [
+              {
+                role: 'user',
+                content: [
+                  {
+                    type: 'text',
+                    text: `당신은 한국의 여행지, 맛집, 카페, 쇼핑몰, 랜드마크를 정확히 찾아내는 여행 전문가입니다.
 이 이미지(사진 또는 블로그/SNS 캡처 이미지 포함)에 적힌 한글·영문 텍스트, 간판, 제목, 인테리어, 풍경 단서를 모두 읽어 어느 장소인지 정확히 파악하세요.
 현재 일행이 계획 중인 여행지 지역은 '${destination || '대한민국'}'입니다.
 
@@ -35,28 +57,53 @@ export async function POST(req: Request) {
   "confidence": "높음 | 보통 | 낮음",
   "description": "이미지 속 텍스트나 풍경에서 확인한 장소 특징 한 줄 설명"
 }`,
-            },
-            {
-              type: 'image',
-              image: base64Data,
-            },
-          ],
-        },
-      ],
-    });
+                  },
+                  {
+                    type: 'image_url',
+                    image_url: {
+                      url: imageUrl,
+                    },
+                  },
+                ],
+              },
+            ],
+          }),
+        });
 
-    const jsonMatch = text.match(/\{[\s\S]*\}/);
-    const jsonString = jsonMatch?.at(0);
-    if (!jsonString) {
-      throw new Error('AI 응답을 JSON으로 파싱할 수 없습니다.');
+        const data = await res.json();
+        if (!res.ok) {
+          lastError = data?.error?.message || `HTTP ${res.status}`;
+          continue;
+        }
+
+        const rawText: string = data?.choices?.at(0)?.message?.content || '';
+        const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+        const jsonString = jsonMatch?.at(0);
+        if (!jsonString) {
+          lastError = 'JSON 파싱 실패';
+          continue;
+        }
+
+        parsedResult = JSON.parse(jsonString);
+        break;
+      } catch (e: any) {
+        lastError = e?.message || '요청 실패';
+      }
     }
 
-    const result = JSON.parse(jsonString);
-    return NextResponse.json({ success: true, result });
-  } catch (error) {
+    if (!parsedResult) {
+      console.error('모든 비전 모델 실패:', lastError);
+      return NextResponse.json(
+        { error: `장소 인식 실패: ${lastError}` },
+        { status: 500 }
+      );
+    }
+
+    return NextResponse.json({ success: true, result: parsedResult });
+  } catch (error: any) {
     console.error('이미지 분석 오류:', error);
     return NextResponse.json(
-      { error: '사진 속 장소를 인식하는 중 오류가 발생했습니다.' },
+      { error: error?.message || '사진 속 장소를 인식하는 중 오류가 발생했습니다.' },
       { status: 500 }
     );
   }
