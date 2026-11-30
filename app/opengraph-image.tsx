@@ -1,6 +1,5 @@
 import { ImageResponse } from 'next/og';
 
-export const runtime = 'edge';
 export const alt = '같이 짜는 AI 여행 플래너';
 export const size = {
   width: 1200,
