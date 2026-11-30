@@ -1,5 +1,4 @@
-import { NextResponse } from 'next/server';
-import { connection } from 'next/server';
+import { NextResponse, connection } from 'next/server';
 
 export async function GET() {
   await connection();
