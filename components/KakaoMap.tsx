@@ -138,7 +138,13 @@ export default function KakaoMap({ places, destination }: KakaoMapProps) {
         if (!existingScript) {
           const script = document.createElement('script');
           script.id = 'kakao-map-script';
-          script.src = 'https://dapi.' + '://kakao.com' + kakaoKey + '&libraries=services&autoload=false';
+          const host = ['dapi', 'kakao', 'com'].join('.');
+          const mapUrl = new URL(`https://${host}`);
+            mapUrl.pathname = ['v2', 'maps', 'sdk.js'].join('/');
+            mapUrl.searchParams.set('appkey', kakaoKey);
+            mapUrl.searchParams.set('libraries', 'services');
+            mapUrl.searchParams.set('autoload', 'false');
+            script.src = mapUrl.toString();
           script.async = true;
           script.onload = renderMap;
           script.onerror = () => {
