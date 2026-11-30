@@ -3,6 +3,8 @@ import { generateText } from 'ai';
 import { groq } from '@ai-sdk/groq';
 import { supabase } from '@/lib/supabase';
 
+export const maxDuration = 60;
+
 interface KakaoPlaceDoc {
   place_name: string;
   address_name: string;
@@ -70,6 +72,7 @@ async function verifyAndFixPlaces(plan: any, destination: string, restApiKey?: s
 
       let validMatch: KakaoPlaceDoc | undefined;
 
+      // 1. 체인점일 경우 직전 장소 근처 지점 우선 검색
       if (isChain && prevCoords) {
         const nearChains = await searchKakaoLocal(brandPrefix, restApiKey, prevCoords);
         validMatch = nearChains.find(
@@ -79,6 +82,17 @@ async function verifyAndFixPlaces(plan: any, destination: string, restApiKey?: s
         );
       }
 
+      // 2. 상호명 단독 검색 ('봄씨음악교습소' 등 소규모 고유 상호 정확 매칭)
+      if (!validMatch) {
+        const exactCandidates = await searchKakaoLocal(place.place_name, restApiKey);
+        validMatch = exactCandidates.find(
+          (doc) =>
+            doc.address_name.includes(coreDest) ||
+            doc.road_address_name.includes(coreDest)
+        );
+      }
+
+      // 3. '수원 + 상호명' 조합 검색
       if (!validMatch) {
         const candidates = await searchKakaoLocal(`${coreDest} ${place.place_name}`, restApiKey);
         validMatch = candidates.find(
@@ -91,6 +105,8 @@ async function verifyAndFixPlaces(plan: any, destination: string, restApiKey?: s
       if (validMatch) {
         place.place_name = validMatch.place_name;
         place.search_keyword = `${coreDest} ${validMatch.place_name}`;
+        place.lat = parseFloat(validMatch.y);
+        place.lng = parseFloat(validMatch.x);
         usedNames.add(validMatch.place_name);
         prevCoords = { x: validMatch.x, y: validMatch.y };
       } else {
@@ -113,6 +129,8 @@ async function verifyAndFixPlaces(plan: any, destination: string, restApiKey?: s
           if (replacement) {
             place.place_name = replacement.place_name;
             place.search_keyword = `${coreDest} ${replacement.place_name}`;
+            place.lat = parseFloat(replacement.y);
+            place.lng = parseFloat(replacement.x);
             usedNames.add(replacement.place_name);
             prevCoords = { x: replacement.x, y: replacement.y };
           }
@@ -151,8 +169,9 @@ export async function POST(req: Request) {
       .maybeSingle();
 
     const chatHistoryText = (messages || [])
-      .filter((m) => m.sender_name !== 'SYSTEM')
-      .map((m) => `${m.is_ai ? '[AI 플래너]' : m.sender_name}: ${m.content}`)
+      .filter((m) => m.sender_name !== 'SYSTEM' && m.sender_name !== 'AI_PLANNER')
+      .slice(-25)
+      .map((m) => `${m.sender_name}: ${m.content}`)
       .join('\n');
 
     const nowKst = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Seoul' }));
@@ -160,19 +179,20 @@ export async function POST(req: Request) {
     const todayStr = `${nowKst.getFullYear()}년 ${nowKst.getMonth() + 1}월 ${nowKst.getDate()}일 (${daysOfWeek[nowKst.getDay()]})`;
 
     const candidateModels = [
+      'llama-3.3-70b-versatile',
       'openai/gpt-oss-120b',
       'meta-llama/llama-4-scout-17b-16e-instruct',
     ];
 
     let generatedPlan = null;
-    let lastErr = null;
+    let lastErr: any = null;
 
     for (const modelId of candidateModels) {
       try {
         const { text } = await generateText({
           model: groq(modelId),
           maxRetries: 0,
-          system: `당신은 여러 명의 상충되는 여행 취향을 완벽하게 조율하고, 현실적인 영업일과 식사 리듬, 대표 메뉴와 가격까지 설계하는 '베테랑 전문 여행 플래너'입니다.
+          system: `당신은 여러 명의 상충되는 여행 취향을 조율하고 현실적인 영업일, 식사 리듬, 대표 메뉴와 가격까지 설계하는 '베테랑 전문 여행 플래너'입니다.
 오늘 날짜는 **${todayStr}**입니다.
 
 반드시 아래 JSON 형식(마크다운 백틱이나 부가 설명 없이 순수 JSON 객체만)으로 응답하세요.
@@ -202,28 +222,23 @@ export async function POST(req: Request) {
   ]
 }
 
-[핵심 규칙 - 반드시 모두 준수할 것!]
-1. 휴무일 철저 제외:
-   - 여행 시작 기준일(${todayStr}) 및 각 일차의 요일을 고려하여, 해당 요일이 정기 휴무일(예: 월요일 휴무 박물관/미술관/카페/식당 등)이거나 브레이크타임에 걸리는 곳은 절대 추천하지 마세요.
-2. 식사 시간대 엄수 및 카페·식당 연속 배치 절대 금지:
-   - 같은 카테고리(특히 '카페' -> '카페', '식당' -> '식당')를 절대 연속으로 배치하지 마세요!
-   - 점심 식사는 반드시 **11:30 ~ 13:30** 사이에 '식당', 저녁 식사는 반드시 **17:30 ~ 19:30** 사이에 '식당' 배치.
-   - 카페는 식사 시간이 아닌 휴식 시간대(10:00~11:00, 14:30~16:30, 20:00 이후)에만 하루 최대 1~2곳 분산 배치.
-3. 식당·음식점·시장·카페 대표 메뉴와 가격 필수 기재:
-   - 카테고리가 '식당', '음식점', '카페', '시장'이거나 음식을 먹는 장소인 경우 반드시 'recommended_menu' 항목에 실제 판매하는 대표 메뉴 2~3가지와 가격을 적으세요. (예: "왕갈비탕 16,000원, 물냉면 11,000원" / 예: "순대국밥 10,000원, 모듬순대 15,000원")
-4. 사용자 지정 장소 절대 유지 및 실존 공식 상호명 사용:
-   - 참여자가 대화에서 특정 상호명·학원·점포(예: '봄씨음악교습소')를 직접 언급한 경우 절대 다른 장소로 바꾸지 말고 원문 그대로 넣으세요.
-   - AI가 추천하는 장소는 반드시 카카오맵에 실제 등록된 정확한 공식 명칭만 사용하세요.
-5. 이동수단 맞춤 안내:
-   - 자차 언급 시 'parking_info'에 근처 실제 공영주차장 이름과 주차 팁을, 대중교통/뚜벅이 언급 또는 기본 시 'transit_info'에 구체적인 버스/지하철 경로와 소요시간을 적으세요.
-6. 부분 수정: 기존 일정이 있고 대화 마지막 부분에서 특정 장소나 시간 변경을 요청했다면, 나머지 일정은 유지하고 요청된 부분만 수정하세요.`,
+[핵심 규칙]
+1. 휴무일 제외: 여행 시작 기준일(${todayStr})의 요일을 고려해 정기 휴무일 매장은 추천하지 마세요.
+2. 식사 시간대 엄수 및 카페·식당 연속 배치 금지:
+   - 카페->카페, 식당->식당 연속 배치를 절대 금지합니다.
+   - 점심은 11:30~13:30, 저녁은 17:30~19:30에 식당을 배치하고, 카페는 휴식 시간대(10:00~11:00, 14:30~16:30, 20:00 이후)에 하루 최대 1~2곳만 분산 배치하세요.
+3. 식당·음식점·시장·카페 대표 메뉴와 가격 필수:
+   - 음식 관련 장소는 반드시 'recommended_menu'에 실제 대표 메뉴 2~3가지와 가격을 적으세요.
+4. 사용자 지정 장소 절대 유지:
+   - 참여자가 직접 요청한 상호명(예: '봄씨음악교습소')은 절대 다른 장소로 바꾸지 말고 원문 그대로 넣으세요.
+5. 이동수단 안내: 자차 언급 시 'parking_info'에 근처 공영주차장을, 대중교통 언급/기본 시 'transit_info'에 이동 경로를 적으세요.`,
           prompt: `
 [여행 정보]
 - 기준 날짜 및 요일: ${todayStr}
 - 여행지: ${room.destination}
 - 기간: ${room.days === 1 ? '당일치기' : `${room.days - 1}박 ${room.days}일`}
 
-[기존 일정]
+[기존 일정 요약]
 ${existingItinerary ? JSON.stringify(existingItinerary.plan_data) : '없음 (새로 생성)'}
 
 [참여자 대화 내역]
@@ -268,8 +283,11 @@ ${chatHistoryText || '아직 특별한 요구사항 없음'}
     ]);
 
     return NextResponse.json({ success: true, plan: generatedPlan });
-  } catch (error) {
+  } catch (error: any) {
     console.error('AI 일정 생성 오류:', error);
-    return NextResponse.json({ error: 'AI 일정 생성 중 오류가 발생했습니다.' }, { status: 500 });
+    return NextResponse.json(
+      { error: error?.message || 'AI 일정 생성 중 오류가 발생했습니다.' },
+      { status: 500 }
+    );
   }
 }

@@ -10,6 +10,8 @@ interface Place {
   category: string;
   reason: string;
   estimated_cost: number;
+  lat?: number;
+  lng?: number;
 }
 
 interface KakaoMapProps {
@@ -60,18 +62,6 @@ export default function KakaoMap({ places, destination }: KakaoMapProps) {
             const bounds = new kakao.maps.LatLngBounds();
             const coreDest = destination.replace(/(시|군|구|도|특별시|광역시)$/g, '').trim();
 
-            const destCoords: any = await new Promise((resolve) => {
-              if (!destination) return resolve(null);
-              ps.keywordSearch(destination, (data: any[], status: any) => {
-                const first = data?.at(0);
-                if (status === kakao.maps.services.Status.OK && first) {
-                  resolve(new kakao.maps.LatLng(first.y, first.x));
-                } else {
-                  resolve(null);
-                }
-              });
-            });
-
             const searchPlaceWithFallback = (queries: string[]): Promise<any | null> => {
               return new Promise((resolve) => {
                 const tryNext = (index: number) => {
@@ -107,6 +97,15 @@ export default function KakaoMap({ places, destination }: KakaoMapProps) {
             };
 
             const searchPromises = places.map(async (place) => {
+              // 1순위: 백엔드 카카오 REST API가 검증한 정확한 위도/경도가 있으면 바로 사용!
+              if (typeof place.lat === 'number' && typeof place.lng === 'number') {
+                return {
+                  place,
+                  coords: new kakao.maps.LatLng(place.lat, place.lng),
+                };
+              }
+
+              // 2순위: 클라이언트 키워드 검색 폴백
               const compactName = place.place_name.replace(/\s+/g, '');
               const coreName = place.place_name.replace(/(둘레길|산책로|코스|거리|일대|주변)/g, '').trim();
 
@@ -119,8 +118,7 @@ export default function KakaoMap({ places, destination }: KakaoMapProps) {
                 coreName,
               ]);
 
-              const finalCoords = coords || destCoords;
-              return finalCoords ? { place, coords: finalCoords } : null;
+              return coords ? { place, coords } : null;
             });
 
             Promise.all(searchPromises).then((results) => {
