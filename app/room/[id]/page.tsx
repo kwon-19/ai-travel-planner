@@ -18,6 +18,7 @@ import {
   Car,
   Bus,
   ImagePlus,
+  Utensils,
 } from 'lucide-react';
 
 interface Message {
@@ -43,6 +44,7 @@ interface Place {
   category: string;
   reason: string;
   estimated_cost: number;
+  recommended_menu?: string;
   parking_info?: string;
   transit_info?: string;
 }
@@ -234,13 +236,13 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
           const img = new window.Image();
           img.onload = () => {
             const canvas = document.createElement('canvas');
-            const MAX_W = 800;
+            const MAX_W = 480;
             const scale = img.width > MAX_W ? MAX_W / img.width : 1;
             canvas.width = img.width * scale;
             canvas.height = img.height * scale;
             const ctx = canvas.getContext('2d');
             ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
-            resolve(canvas.toDataURL('image/jpeg', 0.8));
+            resolve(canvas.toDataURL('image/jpeg', 0.65));
           };
           img.onerror = reject;
           img.src = ev.target?.result as string;
@@ -525,7 +527,7 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
 
             <input
               type="text"
-              placeholder={isAnalyzingImg ? '사진 속 글자 읽는 중...' : '메시지 입력 또는 사진 첨부...'}
+              placeholder={isAnalyzingImg ? '사진 분석 중...' : '메시지 입력 또는 사진 첨부...'}
               value={newMessage}
               onChange={(e) => setNewMessage(e.target.value)}
               disabled={isAnalyzingImg}
@@ -645,6 +647,16 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
                         <p className="text-xs md:text-sm text-slate-600 mt-1.5 leading-relaxed">
                           💡 {place.reason}
                         </p>
+
+                        {place.recommended_menu && (
+                          <div className="mt-2 flex items-start gap-2 bg-amber-50 border border-amber-200/80 text-amber-950 px-3 py-2 rounded-lg text-xs">
+                            <Utensils className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                            <div>
+                              <span className="font-bold">대표 메뉴 & 가격: </span>
+                              <span>{place.recommended_menu}</span>
+                            </div>
+                          </div>
+                        )}
 
                         {place.parking_info && (
                           <div className="mt-2 flex items-start gap-2 bg-emerald-50 border border-emerald-200/80 text-emerald-900 px-3 py-2 rounded-lg text-xs">

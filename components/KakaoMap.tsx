@@ -46,7 +46,7 @@ export default function KakaoMap({ places, destination }: KakaoMapProps) {
             return;
           }
 
-          window.kakao.maps.load(() => {
+          window.kakao.maps.load(async () => {
             if (isMounted) setStatusMsg('');
             const kakao = window.kakao;
             const map = new kakao.maps.Map(mapContainerRef.current, {
@@ -59,6 +59,18 @@ export default function KakaoMap({ places, destination }: KakaoMapProps) {
             const ps = new kakao.maps.services.Places();
             const bounds = new kakao.maps.LatLngBounds();
             const coreDest = destination.replace(/(시|군|구|도|특별시|광역시)$/g, '').trim();
+
+            const destCoords: any = await new Promise((resolve) => {
+              if (!destination) return resolve(null);
+              ps.keywordSearch(destination, (data: any[], status: any) => {
+                const first = data?.at(0);
+                if (status === kakao.maps.services.Status.OK && first) {
+                  resolve(new kakao.maps.LatLng(first.y, first.x));
+                } else {
+                  resolve(null);
+                }
+              });
+            });
 
             const searchPlaceWithFallback = (queries: string[]): Promise<any | null> => {
               return new Promise((resolve) => {
@@ -107,7 +119,8 @@ export default function KakaoMap({ places, destination }: KakaoMapProps) {
                 coreName,
               ]);
 
-              return coords ? { place, coords } : null;
+              const finalCoords = coords || destCoords;
+              return finalCoords ? { place, coords: finalCoords } : null;
             });
 
             Promise.all(searchPromises).then((results) => {
@@ -132,7 +145,7 @@ export default function KakaoMap({ places, destination }: KakaoMapProps) {
                 new kakao.maps.CustomOverlay({
                   position: coords,
                   content,
-                  yAnchor: 1.2 + (place.order % 2) * 0.35,
+                  yAnchor: 1.2 + (place.order % 2) * 0.4,
                   zIndex: 100 - place.order,
                 }).setMap(map);
               });

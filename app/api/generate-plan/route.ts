@@ -11,7 +11,6 @@ interface KakaoPlaceDoc {
   y: string;
 }
 
-// 카카오 로컬 REST API로 장소 검색 헬퍼
 async function searchKakaoLocal(
   query: string,
   restApiKey: string,
@@ -43,7 +42,6 @@ async function searchKakaoLocal(
   }
 }
 
-// 여행지(예: '수원')에 실제 존재하는 장소인지 검증하고, 체인점은 직전 장소와 가장 가까운 지점으로 자동 보정
 async function verifyAndFixPlaces(plan: any, destination: string, restApiKey?: string) {
   if (!restApiKey || !plan?.days) return plan;
 
@@ -55,11 +53,20 @@ async function verifyAndFixPlaces(plan: any, destination: string, restApiKey?: s
     let prevCoords: { x: string; y: string } | undefined = undefined;
 
     for (const place of dayObj.places) {
-      // 체인점일 경우 지점명을 떼어낸 브랜드명(예: '스타벅스 수원망포역점' -> '스타벅스')으로 직전 장소 근처 지점 우선 탐색
       const brandPrefix = place.place_name.split(' ').at(0) || '';
-      const isChain = ['스타벅스', '투썸플레이스', '메가커피', '컴포즈커피', '이디야', '빽다방', '폴바셋', '할리스', '맥도날드', '버거킹', '올리브영'].some(
-        (b) => brandPrefix.includes(b)
-      );
+      const isChain = [
+        '스타벅스',
+        '투썸플레이스',
+        '메가커피',
+        '컴포즈커피',
+        '이디야',
+        '빽다방',
+        '폴바셋',
+        '할리스',
+        '맥도날드',
+        '버거킹',
+        '올리브영',
+      ].some((b) => brandPrefix.includes(b));
 
       let validMatch: KakaoPlaceDoc | undefined;
 
@@ -87,23 +94,25 @@ async function verifyAndFixPlaces(plan: any, destination: string, restApiKey?: s
         usedNames.add(validMatch.place_name);
         prevCoords = { x: validMatch.x, y: validMatch.y };
       } else {
-        const fallbackQuery = place.place_name.includes('시장')
-          ? `${coreDest} 전통시장`
-          : `${coreDest} ${place.category || '맛집'}`;
+        const isUserCustom = place.reason?.includes('요청') || place.place_name.includes('교습소') || place.place_name.includes('학원');
+        if (!isUserCustom) {
+          const fallbackQuery = place.place_name.includes('시장')
+            ? `${coreDest} 전통시장`
+            : `${coreDest} ${place.category || '맛집'}`;
 
-        const fallbackList = await searchKakaoLocal(fallbackQuery, restApiKey, prevCoords);
-        const replacement = fallbackList.find(
-          (doc) =>
-            (doc.address_name.includes(coreDest) || doc.road_address_name.includes(coreDest)) &&
-            !usedNames.has(doc.place_name)
-        );
+          const fallbackList = await searchKakaoLocal(fallbackQuery, restApiKey, prevCoords);
+          const replacement = fallbackList.find(
+            (doc) =>
+              (doc.address_name.includes(coreDest) || doc.road_address_name.includes(coreDest)) &&
+              !usedNames.has(doc.place_name)
+          );
 
-        if (replacement) {
-          place.place_name = replacement.place_name;
-          place.search_keyword = `${coreDest} ${replacement.place_name}`;
-          place.reason = `${place.reason} (카카오맵 실존 확인된 ${coreDest} 인근 장소로 반영)`;
-          usedNames.add(replacement.place_name);
-          prevCoords = { x: replacement.x, y: replacement.y };
+          if (replacement) {
+            place.place_name = replacement.place_name;
+            place.search_keyword = `${coreDest} ${replacement.place_name}`;
+            usedNames.add(replacement.place_name);
+            prevCoords = { x: replacement.x, y: replacement.y };
+          }
         }
       }
     }
@@ -160,7 +169,7 @@ export async function POST(req: Request) {
         const { text } = await generateText({
           model: groq(modelId),
           maxRetries: 0,
-          system: `당신은 여러 명의 상충되는 여행 취향을 완벽하게 조율하고, 현실적인 영업일과 식사 리듬까지 설계하는 '베테랑 전문 여행 플래너'입니다.
+          system: `당신은 여러 명의 상충되는 여행 취향을 완벽하게 조율하고, 현실적인 영업일과 식사 리듬, 대표 메뉴와 가격까지 설계하는 '베테랑 전문 여행 플래너'입니다.
 오늘 날짜는 **${todayStr}**입니다.
 
 반드시 아래 JSON 형식(마크다운 백틱이나 부가 설명 없이 순수 JSON 객체만)으로 응답하세요.
@@ -181,6 +190,7 @@ export async function POST(req: Request) {
           "category": "관광지",
           "reason": "이 장소를 추천한 이유 및 누구의 취향이 반영되었는지 설명",
           "estimated_cost": 0,
+          "recommended_menu": "식당이나 카페일 경우 대표 메뉴 2~3가지와 실제 가격대 (예: 수원 왕갈비탕 16,000원, 불고기 정식 18,000원 / 식당·카페가 아니면 빈 문자열)",
           "parking_info": "자차 이용 시 가장 가까운 실제 공영주차장 이름 및 주차 팁 (대중교통 전용일 경우 빈 문자열)",
           "transit_info": "이전 장소(또는 출발지)에서 이곳까지 대중교통(지하철/버스 번호, 정류장, 예상 소요시간) 이동 경로 (자차 전용일 경우 빈 문자열)"
         }
@@ -194,15 +204,13 @@ export async function POST(req: Request) {
    - 여행 시작 기준일(${todayStr}) 및 각 일차의 요일을 고려하여, 해당 요일이 정기 휴무일(예: 월요일 휴무 박물관/미술관/카페/식당 등)이거나 브레이크타임에 걸리는 곳은 절대 추천하지 마세요.
 2. 식사 시간대 엄수 및 카페·식당 연속 배치 절대 금지:
    - 같은 카테고리(특히 '카페' -> '카페', '식당' -> '식당')를 절대 연속으로 배치하지 마세요!
-   - 식사 시간 규칙:
-     * 점심 식사: 반드시 **11:30 ~ 13:30** 사이에 '식당' 배치
-     * 저녁 식사: 반드시 **17:30 ~ 19:30** 사이에 '식당' 배치
-   - 카페/디저트 시간 규칙:
-     * 카페는 식사 시간이 아닌 휴식 시간대인 **오전(10:00~11:00)** 또는 **오후(14:30~16:30)**, 또는 **저녁 식사 후(20:00 이후)**에만 배치하고 하루 최대 1~2곳만 배치하세요.
-3. 사용자 지정 장소 절대 유지 및 100% 실존 공식 상호명 사용:
+   - 점심 식사는 반드시 **11:30 ~ 13:30** 사이에 '식당', 저녁 식사는 반드시 **17:30 ~ 19:30** 사이에 '식당' 배치.
+   - 카페는 식사 시간이 아닌 휴식 시간대(10:00~11:00, 14:30~16:30, 20:00 이후)에만 하루 최대 1~2곳 분산 배치.
+3. 식당·카페 대표 메뉴와 가격 필수 기재:
+   - 카테고리가 '식당' 또는 '카페'인 장소는 반드시 'recommended_menu' 항목에 실제 판매하는 대표 메뉴와 가격을 적으세요. (예: "왕갈비탕 16,000원, 물냉면 11,000원")
+4. 사용자 지정 장소 절대 유지 및 실존 공식 상호명 사용:
    - 참여자가 대화에서 특정 상호명·학원·점포(예: '봄씨음악교습소')를 직접 언급한 경우 절대 다른 장소로 바꾸지 말고 원문 그대로 넣으세요.
-   - AI가 추천하는 장소는 반드시 카카오맵에 실제 등록된 정확한 공식 명칭만 사용하세요. ('수원 중앙시장'처럼 없는 이름을 지어내지 말고 '수원 팔달문시장', '수원 지동시장', '수원 못골종합시장' 등 실제 명칭만 사용)
-4. 갈등 중재: 참여자들의 의견이 다를 경우 이동 거리를 최소화하는 동선을 짜고, 'mediation_summary'에 각 참여자의 닉네임을 언급하며 어떻게 절충했는지 한국어로 친절하게 설명하세요.
+   - AI가 추천하는 장소는 반드시 카카오맵에 실제 등록된 정확한 공식 명칭만 사용하세요.
 5. 이동수단 맞춤 안내:
    - 자차 언급 시 'parking_info'에 근처 실제 공영주차장 이름과 주차 팁을, 대중교통/뚜벅이 언급 또는 기본 시 'transit_info'에 구체적인 버스/지하철 경로와 소요시간을 적으세요.
 6. 부분 수정: 기존 일정이 있고 대화 마지막 부분에서 특정 장소나 시간 변경을 요청했다면, 나머지 일정은 유지하고 요청된 부분만 수정하세요.`,
@@ -235,7 +243,6 @@ ${chatHistoryText || '아직 특별한 요구사항 없음'}
       throw lastErr || new Error('AI 일정 생성 실패');
     }
 
-    // 카카오 로컬 REST API로 모든 장소 실존 검증 및 자동 교체
     generatedPlan = await verifyAndFixPlaces(
       generatedPlan,
       room.destination,

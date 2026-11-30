@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 
+export const maxDuration = 60;
+
 export async function POST(req: Request) {
   try {
     const { imageBase64, destination } = await req.json();
@@ -26,7 +28,7 @@ export async function POST(req: Request) {
       body: JSON.stringify({
         model: 'meta-llama/llama-4-scout-17b-16e-instruct',
         temperature: 0.1,
-        max_tokens: 300,
+        max_tokens: 250,
         messages: [
           {
             role: 'user',
