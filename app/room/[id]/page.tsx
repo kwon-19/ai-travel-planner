@@ -228,18 +228,32 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
 
     setIsAnalyzingImg(true);
     try {
-      const { createWorker } = await import('tesseract.js');
-      const worker = await createWorker('kor+eng');
-      const ret = await worker.recognize(file);
-      await worker.terminate();
-
-      const ocrText = ret.data.text;
+      const base64: string = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          const img = new window.Image();
+          img.onload = () => {
+            const canvas = document.createElement('canvas');
+            const MAX_W = 800;
+            const scale = img.width > MAX_W ? MAX_W / img.width : 1;
+            canvas.width = img.width * scale;
+            canvas.height = img.height * scale;
+            const ctx = canvas.getContext('2d');
+            ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
+            resolve(canvas.toDataURL('image/jpeg', 0.8));
+          };
+          img.onerror = reject;
+          img.src = ev.target?.result as string;
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
 
       const res = await fetch('/api/analyze-image', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          ocrText,
+          imageBase64: base64,
           destination: room?.destination || '',
         }),
       });

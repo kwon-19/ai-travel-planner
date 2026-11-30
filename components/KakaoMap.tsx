@@ -89,12 +89,12 @@ export default function KakaoMap({ places, destination }: KakaoMapProps) {
               const coreName = place.place_name.replace(/(둘레길|산책로|코스|거리|일대|주변)/g, '').trim();
 
               const coords = await searchPlaceWithFallback([
-                place.search_keyword,
                 `${destination} ${place.place_name}`,
+                place.place_name,
+                place.search_keyword,
                 `${destination} ${compactName}`,
                 `${destination} ${coreName}`,
                 coreName,
-                destination,
               ]);
 
               return coords ? { place, coords } : null;
@@ -122,7 +122,7 @@ export default function KakaoMap({ places, destination }: KakaoMapProps) {
                 new kakao.maps.CustomOverlay({
                   position: coords,
                   content,
-                  yAnchor: 1.3,
+                  yAnchor: 1.2 + (place.order % 2) * 0.35,
                   zIndex: 100 - place.order,
                 }).setMap(map);
               });
